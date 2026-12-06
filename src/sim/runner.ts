@@ -44,7 +44,7 @@ export function playGame(opts: {
   const actions: GameRecord["actions"] = [];
   while (!game.over) {
     if (actions.length >= MAX_ACTIONS) throw new SimError(`too many actions (> ${MAX_ACTIONS})`);
-    const p = game.state.active;
+    const p = game.state.decider; // the active player, or the defender while blocking / using S・トリガー
     const legal = legalActions(game.state);
     if (legal.length === 0) throw new SimError(`no legal action in phase ${game.state.phase}`);
     const action = opts.agents[p].choose(observe(game.state, p), legal, agentRng[p]);

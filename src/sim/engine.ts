@@ -1,11 +1,13 @@
 /**
- * Duel Masters rules engine, Phase 1 (vanilla creatures). Pure: no I/O, no clock, randomness only
+ * Duel Masters rules engine. Phase 1: vanilla rules; Phase 2: keyword abilities (abilities.ts). Pure: no I/O, no clock, randomness only
  * from the seeded Rng. A game = newGame() then step(action) until phase "over"; every change is
  * reported as an Event (the game record).
  *
  * Turn: untap → draw → charge (optional) → main (summon) → attack → end.
+ * Attack: declare → (defender may block) → battle, or break shields → (defender may use S・トリガー).
  */
-import { planPayment, validPayment, type Action, canAttack } from "./actions.js";
+import { battlePower, breaks, has } from "./abilities.js";
+import { attackTargets, blockersFor, planPayment, validPayment, type Action } from "./actions.js";
 import type { SimCard } from "./cards.js";
 import { DEFAULT_CONFIG, type SimConfig } from "./config.js";
 import { Rng } from "./rng.js";
@@ -18,8 +20,10 @@ export type Event =
   | { t: "charge"; player: PlayerId; iid: number; tapped: boolean }
   | { t: "summon"; player: PlayerId; iid: number; mana: number[] }
   | { t: "attack"; player: PlayerId; attacker: number; target: "player" | number }
-  | { t: "battle"; attacker: number; defender: number; attackerPower: number; defenderPower: number; destroyed: number[] }
+  | { t: "block"; player: PlayerId; blocker: number; attacker: number }
+  | { t: "battle"; attacker: number; defender: number; attackerPower: number; defenderPower: number; destroyed: number[]; slain: number[] }
   | { t: "break"; player: PlayerId; iid: number; index: number; shieldsLeft: number }
+  | { t: "trigger"; player: PlayerId; iid: number }
   | { t: "pass"; player: PlayerId; phase: "charge" | "main" | "attack" }
   | { t: "end"; winner: PlayerId | null; reason: EndReason };
 
@@ -54,7 +58,21 @@ export class Game {
       this.rng.shuffle(players[p]!.deck);
     });
     const first: PlayerId = opts.first ?? (this.rng.int(2) as PlayerId);
-    this.state = { config, instances, players, first, turn: 0, active: first, phase: "charge", pendingBreak: null, winner: null, endReason: null };
+    this.state = {
+      config,
+      instances,
+      players,
+      first,
+      turn: 0,
+      active: first,
+      decider: first,
+      phase: "charge",
+      pendingAttack: null,
+      pendingBreak: null,
+      pendingTriggers: [],
+      winner: null,
+      endReason: null,
+    };
     for (const p of [0, 1] as PlayerId[]) {
       const pl = players[p];
       pl.shields = pl.deck.splice(0, config.shields);
@@ -99,8 +117,11 @@ export class Game {
     s.turn += 1;
     if (s.turn > s.config.maxTurns) return this.finish(null, "turnLimit");
     s.active = p;
+    s.decider = p;
     s.phase = "charge";
+    s.pendingAttack = null;
     s.pendingBreak = null;
+    s.pendingTriggers = [];
     const pl = s.players[p];
     pl.chargesThisTurn = 0;
     this.emit({ t: "turn", turn: s.turn, player: p });
@@ -121,7 +142,54 @@ export class Game {
     }
   }
 
-  /** Apply the active player's action. Throws IllegalActionError for anything not allowed now. */
+  /** Put a creature into the battle zone (summon or S・トリガー). */
+  private enter(owner: PlayerId, iid: number) {
+    const s = this.state;
+    // ジャストダイバー: protected until the start of its owner's next turn
+    const protectedUntilTurn = has(cardOf(s, iid), "justDiver") ? s.turn + (s.active === owner ? 2 : 1) : undefined;
+    s.players[owner].battle.push({ iid, tapped: false, enteredTurn: s.turn, ...(protectedUntilTurn ? { protectedUntilTurn } : {}) });
+  }
+
+  /** Battle: compare battle powers; lower is destroyed, equal destroys both; then スレイヤー. */
+  private battle(attacker: number, defender: number) {
+    const s = this.state;
+    const a = cardOf(s, attacker);
+    const d = cardOf(s, defender);
+    const ap = battlePower(a, true);
+    const dp = battlePower(d, false);
+    const destroyed = ap > dp ? [defender] : ap < dp ? [attacker] : [attacker, defender];
+    for (const iid of destroyed) this.destroy(iid);
+    // スレイヤー: after the battle, destroy the creature it battled (win or lose)
+    const slain: number[] = [];
+    if (has(a, "slayer") && !destroyed.includes(defender)) slain.push(defender);
+    if (has(d, "slayer") && !destroyed.includes(attacker)) slain.push(attacker);
+    for (const iid of slain) this.destroy(iid);
+    this.emit({ t: "battle", attacker, defender, attackerPower: ap, defenderPower: dp, destroyed, slain });
+  }
+
+  private backToAttack() {
+    const s = this.state;
+    s.pendingAttack = null;
+    s.pendingBreak = null;
+    s.pendingTriggers = [];
+    s.phase = "attack";
+    s.decider = s.active;
+  }
+
+  /** After the block decision: battle, or (player attacked) win / break shields. */
+  private resolveAttack(blocker: number | null) {
+    const s = this.state;
+    const { attacker, target } = s.pendingAttack!;
+    const opp = s.players[other(s.active)];
+    if (blocker !== null) return (this.battle(attacker, blocker), this.backToAttack());
+    if (target !== "player") return (this.battle(attacker, target), this.backToAttack());
+    if (opp.shields.length === 0) return this.finish(s.active, "directAttack");
+    s.pendingBreak = { attacker, remaining: breaks(cardOf(s, attacker), opp.shields.length), broken: [] };
+    s.phase = "breakShield";
+    s.decider = s.active;
+  }
+
+  /** Apply the deciding player's action. Throws IllegalActionError for anything not allowed now. */
   step(a: Action): void {
     const s = this.state;
     if (this.over) throw new IllegalActionError("game is over");
@@ -138,7 +206,8 @@ export class Game {
         const i = me.hand.indexOf(a.iid);
         if (i < 0) bad("card not in hand");
         me.hand.splice(i, 1);
-        const tapped = s.config.multicolorManaTapped && cardOf(s, a.iid).civs.length > 1;
+        const card = cardOf(s, a.iid);
+        const tapped = (s.config.multicolorManaTapped && card.civs.length > 1) || has(card, "manaTapped");
         me.mana.push({ iid: a.iid, tapped });
         me.chargesThisTurn += 1;
         this.emit({ t: "charge", player: p, iid: a.iid, tapped });
@@ -159,7 +228,7 @@ export class Game {
         if (!mana || !validPayment(s, me.mana, card, mana)) bad(`cannot pay for ${card.name}`);
         for (const m of me.mana) if (mana!.includes(m.iid)) m.tapped = true;
         me.hand.splice(i, 1);
-        me.battle.push({ iid: a.iid, tapped: false, enteredTurn: s.turn });
+        this.enter(p, a.iid);
         this.emit({ t: "summon", player: p, iid: a.iid, mana: mana! });
         return;
       }
@@ -171,27 +240,28 @@ export class Game {
       case "attack": {
         if (s.phase !== "attack") bad("not in attack phase");
         const atk = me.battle.find((c) => c.iid === a.attacker);
-        if (!atk || !canAttack(s, atk.enteredTurn, atk.tapped)) bad("creature cannot attack");
-        if (a.target !== "player") {
-          const def = opp.battle.find((c) => c.iid === a.target);
-          if (!def || !def.tapped) bad("can only attack a tapped creature");
-        }
+        if (!atk || !attackTargets(s, atk).includes(a.target)) bad("this creature cannot attack that");
         atk!.tapped = true;
         this.emit({ t: "attack", player: p, attacker: a.attacker, target: a.target });
-        if (a.target === "player") {
-          if (opp.shields.length === 0) return this.finish(p, "directAttack");
-          s.pendingBreak = { attacker: a.attacker, remaining: Math.min(s.config.breaksPerAttack, opp.shields.length) };
-          s.phase = "breakShield";
+        s.pendingAttack = { attacker: a.attacker, target: a.target };
+        if (blockersFor(s, other(p), a.attacker, a.target).length > 0) {
+          s.phase = "block";
+          s.decider = other(p);
           return;
         }
-        // Battle: the lower power is destroyed; equal power destroys both.
-        const ap = cardOf(s, a.attacker).power;
-        const dp = cardOf(s, a.target).power;
-        const destroyed = ap > dp ? [a.target] : ap < dp ? [a.attacker] : [a.attacker, a.target];
-        for (const iid of destroyed) this.destroy(iid);
-        this.emit({ t: "battle", attacker: a.attacker, defender: a.target, attackerPower: ap, defenderPower: dp, destroyed });
-        return;
+        return this.resolveAttack(null);
       }
+      case "block": {
+        if (s.phase !== "block") bad("not in block step");
+        const pa = s.pendingAttack!;
+        if (!blockersFor(s, s.decider, pa.attacker, pa.target).includes(a.blocker)) bad("that creature cannot block");
+        opp.battle.find((c) => c.iid === a.blocker)!.tapped = true;
+        this.emit({ t: "block", player: s.decider, blocker: a.blocker, attacker: pa.attacker });
+        return this.resolveAttack(a.blocker);
+      }
+      case "noBlock":
+        if (s.phase !== "block") bad("not in block step");
+        return this.resolveAttack(null);
       case "endAttack":
         if (s.phase !== "attack") bad("not in attack phase");
         this.emit({ t: "pass", player: p, phase: "attack" });
@@ -201,14 +271,34 @@ export class Game {
         if (!Number.isInteger(a.index) || a.index < 0 || a.index >= opp.shields.length) bad("no such shield");
         const [iid] = opp.shields.splice(a.index, 1);
         opp.hand.push(iid!);
+        const pb = s.pendingBreak!;
+        pb.broken.push(iid!);
+        pb.remaining -= 1;
         this.emit({ t: "break", player: p, iid: iid!, index: a.index, shieldsLeft: opp.shields.length });
-        s.pendingBreak!.remaining -= 1;
-        if (s.pendingBreak!.remaining <= 0 || opp.shields.length === 0) {
-          s.pendingBreak = null;
-          s.phase = "attack";
-        }
+        if (pb.remaining > 0 && opp.shields.length > 0) return;
+        // All shields of this attack are in the hand: the owner may now use their S・トリガー.
+        const triggers = pb.broken.filter((x) => has(cardOf(s, x), "shieldTrigger"));
+        if (triggers.length === 0) return this.backToAttack();
+        s.pendingBreak = null;
+        s.pendingTriggers = triggers;
+        s.phase = "trigger";
+        s.decider = other(p);
         return;
       }
+      case "useTrigger": {
+        if (s.phase !== "trigger" || !s.pendingTriggers.includes(a.iid)) bad("not a usable S・トリガー");
+        const i = opp.hand.indexOf(a.iid);
+        if (i < 0) bad("card not in hand");
+        opp.hand.splice(i, 1);
+        this.enter(other(p), a.iid);
+        s.pendingTriggers = s.pendingTriggers.filter((x) => x !== a.iid);
+        this.emit({ t: "trigger", player: other(p), iid: a.iid });
+        if (s.pendingTriggers.length === 0) this.backToAttack();
+        return;
+      }
+      case "doneTriggers":
+        if (s.phase !== "trigger") bad("no S・トリガー to resolve");
+        return this.backToAttack();
     }
   }
 }

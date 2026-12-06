@@ -1,5 +1,6 @@
-import { cardOf, other, type GameState, type ManaSlot } from "./state.js";
+import { cannotAttackAny, cannotAttackPlayer, has } from "./abilities.js";
 import type { SimCard } from "./cards.js";
+import { cardOf, other, type Creature, type GameState, type ManaSlot, type PlayerId } from "./state.js";
 
 /** Everything a player can decide. `target` "player" = attack the opponent directly. */
 export type Action =
@@ -9,7 +10,11 @@ export type Action =
   | { type: "endMain" }
   | { type: "attack"; attacker: number; target: "player" | number }
   | { type: "endAttack" }
-  | { type: "breakShield"; index: number };
+  | { type: "block"; blocker: number }
+  | { type: "noBlock" }
+  | { type: "breakShield"; index: number }
+  | { type: "useTrigger"; iid: number }
+  | { type: "doneTriggers" };
 
 /**
  * Choose untapped mana to pay for `card`: `cost` cards, with at least one card of each of the
@@ -55,10 +60,46 @@ export function validPayment(s: GameState, slots: ManaSlot[], card: SimCard, man
   return planPayment(s, chosen as ManaSlot[], card) !== null;
 }
 
-export const canAttack = (s: GameState, enteredTurn: number, tapped: boolean) => !tapped && enteredTurn < s.turn;
+/** Entered the battle zone this turn (summoning sickness). */
+export const isSick = (s: GameState, c: Creature) => c.enteredTurn >= s.turn;
+
+/** ジャストダイバー protection still active (cannot be attacked). */
+export const isProtected = (s: GameState, c: Creature) => (c.protectedUntilTurn ?? 0) > s.turn;
 
 /**
- * Legal actions for the active player. Never empty while the game is running (every phase has a
+ * What `c` (the active player's creature) may attack now:
+ *   - untapped, and not sick unless スピードアタッカー (or マッハファイター against creatures)
+ *   - the opponent (unless it cannot attack players), or a tapped opponent creature;
+ *     マッハファイター on the turn it entered: untapped creatures too
+ *   - never a creature protected by ジャストダイバー; nothing at all with 攻撃できない
+ */
+export function attackTargets(s: GameState, c: Creature): ("player" | number)[] {
+  const card = cardOf(s, c.iid);
+  if (c.tapped || cannotAttackAny(card)) return [];
+  const sick = isSick(s, c);
+  const speed = has(card, "speedAttacker");
+  const mach = has(card, "machFighter") && sick;
+  if (sick && !speed && !mach) return [];
+  const out: ("player" | number)[] = [];
+  if ((!sick || speed) && !cannotAttackPlayer(card)) out.push("player");
+  for (const t of s.players[other(s.active)].battle) {
+    if (isProtected(s, t)) continue;
+    if (t.tapped || mach) out.push(t.iid);
+  }
+  return out;
+}
+
+/** Creatures of `defender` that may block the attack (blocker: any attack; guardman: attacks on its other creatures). */
+export function blockersFor(s: GameState, defender: PlayerId, attacker: number, target: "player" | number): number[] {
+  if (has(cardOf(s, attacker), "unblockable")) return [];
+  return s.players[defender].battle
+    .filter((c) => !c.tapped && c.iid !== target)
+    .filter((c) => has(cardOf(s, c.iid), "blocker") || (target !== "player" && has(cardOf(s, c.iid), "guardman")))
+    .map((c) => c.iid);
+}
+
+/**
+ * Legal actions for the player who decides now (state.decider). Never empty while the game is running (every phase has a
  * way to move on). Identical cards in hand are listed once (same card id → same outcome).
  */
 export function legalActions(s: GameState): Action[] {
@@ -85,16 +126,18 @@ export function legalActions(s: GameState): Action[] {
       ];
     case "attack": {
       const out: Action[] = [];
-      for (const c of me.battle) {
-        if (!canAttack(s, c.enteredTurn, c.tapped)) continue;
-        out.push({ type: "attack", attacker: c.iid, target: "player" });
-        for (const t of opp.battle) if (t.tapped) out.push({ type: "attack", attacker: c.iid, target: t.iid });
-      }
+      for (const c of me.battle) for (const target of attackTargets(s, c)) out.push({ type: "attack", attacker: c.iid, target });
       out.push({ type: "endAttack" });
       return out;
     }
+    case "block": {
+      const pa = s.pendingAttack!;
+      return [...blockersFor(s, s.decider, pa.attacker, pa.target).map((blocker): Action => ({ type: "block", blocker })), { type: "noBlock" }];
+    }
     case "breakShield":
       return opp.shields.map((_, index): Action => ({ type: "breakShield", index }));
+    case "trigger":
+      return [...s.pendingTriggers.map((iid): Action => ({ type: "useTrigger", iid })), { type: "doneTriggers" }];
     case "over":
       return [];
   }

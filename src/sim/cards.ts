@@ -1,8 +1,10 @@
 /**
  * Card definition used by the simulator. Independent of the card DB: one conversion function
  * (fromCardItem) connects them, so the engine can also run with made-up cards in tests.
- * Phase 1 supports vanilla creatures only (`abilities` is empty).
+ * Phase 2: creatures whose ability lines are all in the ability table (src/sim/abilities.ts).
  */
+import { parseAbilities, type Ability } from "./abilities.js";
+
 export type Civ = "光" | "水" | "闇" | "火" | "自然";
 export const CIVS: Civ[] = ["光", "水", "闇", "火", "自然"];
 
@@ -13,7 +15,9 @@ export interface SimCard {
   cost: number;
   power: number;
   type: "creature";
-  abilities: string[]; // Phase 1: always empty (the abilities text, kept for later phases)
+  abilities: Ability[];
+  /** the printed ability lines (for records) */
+  text?: string[];
 }
 
 export const isCiv = (c: string): c is Civ => (CIVS as string[]).includes(c);
@@ -29,12 +33,18 @@ export interface CardItemLike {
 
 export class UnsupportedCardError extends Error {}
 
-/** DB card → SimCard. Throws for cards Phase 1 cannot play (non-creatures, cards with abilities unless allowed). */
+/**
+ * DB card → SimCard. Throws UnsupportedCardError for cards the simulator cannot play: non-creatures,
+ * evolution / multi-face cards, and cards with an ability line the ability table does not know
+ * (unless `ignoreAbilities`, which keeps the known abilities and drops the rest).
+ */
 export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean } = {}): SimCard {
   const f = c.faces[0];
   if (!f || c.faces.length !== 1 || !/クリーチャー/.test(f.type) || /進化/.test(f.type))
-    throw new UnsupportedCardError(`《${c.name}》は Phase 1 では使えません（通常のクリーチャーのみ）`);
-  if (f.abilities.length > 0 && !opts.ignoreAbilities) throw new UnsupportedCardError(`《${c.name}》は能力を持つため Phase 1 では使えません`);
+    throw new UnsupportedCardError(`《${c.name}》は使えません（通常のクリーチャーのみ）`);
+  const parsed = parseAbilities(f.abilities);
+  if (parsed.unsupported.length > 0 && !opts.ignoreAbilities)
+    throw new UnsupportedCardError(`《${c.name}》は未対応の能力を持ちます: ${parsed.unsupported.join(" / ")}`);
   if (c.minCost === null || f.power === null) throw new UnsupportedCardError(`《${c.name}》はコストかパワーが不明です`);
   return {
     id: String(c.id),
@@ -43,6 +53,7 @@ export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean 
     cost: c.minCost,
     power: f.power,
     type: "creature",
-    abilities: opts.ignoreAbilities ? [] : f.abilities,
+    abilities: parsed.abilities,
+    text: f.abilities,
   };
 }

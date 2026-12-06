@@ -3,6 +3,7 @@
  * Deterministic for a given seed. The resulting card list is stored with each game, so old games
  * replay even after the DB changes.
  */
+import type { Ability, AbilityKind } from "./abilities.js";
 import type { Civ, SimCard } from "./cards.js";
 import { DEFAULT_CONFIG } from "./config.js";
 import type { Rng } from "./rng.js";
@@ -19,6 +20,36 @@ export interface DeckSpec {
 }
 
 export class DeckGenError extends Error {}
+
+/**
+ * Bonus per ability in the card evaluation score (score = power / 1000 + bonuses).
+ * Tunable: these are judgement values, not rules.
+ */
+export const ABILITY_SCORE: Record<AbilityKind, number | ((a: Ability) => number)> = {
+  blocker: 1,
+  guardman: 0.5,
+  breaker: (a) => (a.kind === "breaker" ? (a.shields === "all" ? 5 : a.shields) : 0),
+  speedAttacker: 1.5,
+  machFighter: 1,
+  justDiver: 0.5,
+  powerAttacker: (a) => (a.kind === "powerAttacker" ? a.plus / 2000 : 0),
+  battlePower: (a) => (a.kind === "battlePower" ? a.plus / 2000 : 0),
+  slayer: 1.5,
+  shieldTrigger: 2,
+  cannotAttack: (a) => (a.kind === "cannotAttack" && a.target === "any" ? -3 : -1.5),
+  unblockable: 1.5,
+  manaTapped: -0.3,
+};
+
+/** How good a card is for its cost (used to build decks and by the rule-based agent). */
+export function cardScore(c: SimCard): number {
+  let s = c.power / 1000;
+  for (const a of c.abilities) {
+    const w = ABILITY_SCORE[a.kind];
+    s += typeof w === "function" ? w(a) : w;
+  }
+  return s;
+}
 
 export function generateDeck(pool: SimCard[], spec: DeckSpec, rng: Rng): SimCard[] {
   const size = spec.size ?? DEFAULT_CONFIG.deckSize;
@@ -38,8 +69,8 @@ export function generateDeck(pool: SimCard[], spec: DeckSpec, rng: Rng): SimCard
     for (const k of order) {
       const avail = byCost.get(k)!.filter((c) => (copies.get(c.id) ?? 0) < maxCopies);
       if (avail.length === 0) continue;
-      // prefer the strongest cards of that cost, with some variety
-      avail.sort((a, b) => b.power - a.power || a.id.localeCompare(b.id));
+      // prefer the best cards of that cost (evaluation score), with some variety
+      avail.sort((a, b) => cardScore(b) - cardScore(a) || a.id.localeCompare(b.id));
       const top = avail.slice(0, Math.max(1, Math.ceil(avail.length / 2)));
       const card = rng.pick(top);
       copies.set(card.id, (copies.get(card.id) ?? 0) + 1);

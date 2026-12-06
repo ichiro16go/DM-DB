@@ -21,6 +21,8 @@ export interface Creature {
   tapped: boolean;
   /** game turn it entered the battle zone (summoning sickness while it equals the current turn) */
   enteredTurn: number;
+  /** ジャストダイバー: cannot be attacked while the game turn is below this */
+  protectedUntilTurn?: number;
 }
 
 export interface PlayerState {
@@ -33,7 +35,11 @@ export interface PlayerState {
   chargesThisTurn: number;
 }
 
-export type Phase = "charge" | "main" | "attack" | "breakShield" | "over";
+/**
+ * charge / main / attack / breakShield: the active player decides.
+ * block / trigger: the attacked player decides (state.decider).
+ */
+export type Phase = "charge" | "main" | "attack" | "block" | "breakShield" | "trigger" | "over";
 export type EndReason = "directAttack" | "deckOut" | "turnLimit";
 
 export interface GameState {
@@ -43,9 +49,15 @@ export interface GameState {
   first: PlayerId;
   turn: number; // 1 = first player's first turn
   active: PlayerId;
+  /** the player who must choose now (the active player, or the defender in block / trigger) */
+  decider: PlayerId;
   phase: Phase;
-  /** set while the attacking player chooses which shield(s) to break */
-  pendingBreak: { attacker: number; remaining: number } | null;
+  /** the attack being resolved (from declaration until its battle or breaks are done) */
+  pendingAttack: { attacker: number; target: "player" | number } | null;
+  /** set while the attacking player chooses which shield(s) to break; `broken` = shields broken by this attack so far */
+  pendingBreak: { attacker: number; remaining: number; broken: number[] } | null;
+  /** S・トリガー cards (in the defender's hand) that may still be used */
+  pendingTriggers: number[];
   winner: PlayerId | null; // null with phase "over" = draw
   endReason: EndReason | null;
 }

@@ -1,9 +1,12 @@
 /**
- * Rule-based ("定石") agent for vanilla games. Each decision is a short rule list; the thresholds
- * are parameters (GreedyParams) so the play style can be tuned without changing code.
+ * Rule-based ("定石") agent. Each decision is a short rule list; the thresholds are parameters
+ * (GreedyParams) so the play style can be tuned without changing code.
+ * Phase 2: reads blockers, breakers, power attackers and slayers; decides blocks and S・トリガー.
  */
+import { battlePower, breaks, has } from "../abilities.js";
 import type { Action } from "../actions.js";
 import type { SimCard } from "../cards.js";
+import { cardScore } from "../deckgen.js";
 import type { PlayerView, SeenCard, SeenCreature } from "../view.js";
 import type { Agent } from "./agent.js";
 
@@ -12,88 +15,146 @@ export interface GreedyParams {
   chargeUntil: number;
   /** above chargeUntil, still charge when the hand has at least this many cards */
   chargeIfHandAtLeast: number;
-  /** trade (equal power, both destroyed) only if the target costs at least this much more */
-  tradeCostMargin: number;
-  /** attack the player even if the attacker can then be destroyed, when the opponent has at most this many shields */
+  /** attack into a creature for a trade (both destroyed) only if the target scores at least this much more */
+  tradeScoreMargin: number;
+  /** attack the player even when the attacker may be blocked or destroyed, if the opponent has at most this many shields */
   aggressiveAtShields: number;
+  /** block for a trade (both destroyed) only if the attacker scores at least this much more */
+  blockTradeMargin: number;
+  /** block an attack on me even if the blocker dies (chump block) when I have at most this many shields and the attacker breaks 2+ */
+  chumpBlockAtShields: number;
+  /** use S・トリガー creatures when shields are broken */
+  useTriggers: boolean;
 }
 
-export const DEFAULT_GREEDY: GreedyParams = { chargeUntil: 6, chargeIfHandAtLeast: 4, tradeCostMargin: 1, aggressiveAtShields: 2 };
+export const DEFAULT_GREEDY: GreedyParams = {
+  chargeUntil: 6,
+  chargeIfHandAtLeast: 4,
+  tradeScoreMargin: 1,
+  aggressiveAtShields: 2,
+  blockTradeMargin: 1,
+  chumpBlockAtShields: 2,
+  useTriggers: true,
+};
 
 const civsIn = (cards: SimCard[]) => new Set(cards.flatMap((c) => c.civs));
+const atk = (c: SimCard) => battlePower(c, true);
+const def = (c: SimCard) => battlePower(c, false);
 
-/** Which hand card to put into mana: one whose civ the mana lacks (and the hand needs), else the least castable soon. */
+/** Which hand card to put into mana: one whose civ the mana lacks, else the least castable soon / least valuable. */
 function chooseCharge(view: PlayerView, candidates: SeenCard[]): SeenCard {
   const manaCivs = civsIn(view.self.mana.map((m) => m.card));
   const manaSize = view.self.mana.length + 1;
   const missing = candidates.filter((c) => c.card.civs.some((x) => !manaCivs.has(x)));
   if (missing.length > 0 && view.self.mana.length < 3) return missing.sort((a, b) => b.card.cost - a.card.cost)[0]!;
-  // furthest from castable first; then the weakest
-  return [...candidates].sort((a, b) => b.card.cost - manaSize - (a.card.cost - manaSize) || a.card.power - b.card.power || a.iid - b.iid)[0]!;
+  return [...candidates].sort((a, b) => b.card.cost - manaSize - (a.card.cost - manaSize) || cardScore(a.card) - cardScore(b.card) || a.iid - b.iid)[0]!;
 }
 
-/** Creatures that may attack `mine` on the opponent's next turn (all of theirs untap). */
-const threats = (view: PlayerView) => view.opponent.battle;
+/** Opponent creatures that could block `attacker` (attacking the player, or a creature `target`). */
+function blockersAgainst(view: PlayerView, attacker: SimCard, target: "player" | number): SeenCreature[] {
+  if (has(attacker, "unblockable")) return [];
+  return view.opponent.battle.filter((c) => !c.tapped && c.iid !== target && (has(c.card, "blocker") || (target !== "player" && has(c.card, "guardman"))));
+}
+
+/** Would `attacker` survive being blocked by its worst possible blocker? */
+const survivesBlocks = (view: PlayerView, attacker: SimCard, target: "player" | number) =>
+  blockersAgainst(view, attacker, target).every((b) => atk(attacker) > def(b.card) && !has(b.card, "slayer"));
 
 export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
   const p = { ...DEFAULT_GREEDY, ...params };
   return {
     name: "greedy",
     choose(view, legal) {
-      const has = (t: Action["type"]) => legal.find((a) => a.type === t);
+      const first = (t: Action["type"]) => legal.find((a) => a.type === t);
       switch (view.phase) {
         case "charge": {
           const charges = legal.filter((a): a is Extract<Action, { type: "charge" }> => a.type === "charge");
           const want = view.self.mana.length < p.chargeUntil || view.hand.length >= p.chargeIfHandAtLeast;
-          if (!want || charges.length === 0) return has("skipCharge")!;
+          if (!want || charges.length === 0) return first("skipCharge")!;
           const cands = view.hand.filter((h) => charges.some((c) => c.iid === h.iid));
-          const pick = chooseCharge(view, cands);
-          return { type: "charge", iid: pick.iid };
+          return { type: "charge", iid: chooseCharge(view, cands).iid };
         }
+
         case "main": {
           const summons = legal.filter((a): a is Extract<Action, { type: "summon" }> => a.type === "summon");
-          if (summons.length === 0) return has("endMain")!;
+          if (summons.length === 0) return first("endMain")!;
           const card = (iid: number) => view.hand.find((h) => h.iid === iid)!.card;
-          // the most expensive castable creature, then the strongest
-          return summons.sort((a, b) => card(b.iid).cost - card(a.iid).cost || card(b.iid).power - card(a.iid).power)[0]!;
+          // the most expensive castable creature (uses the mana best), then the best score
+          return summons.sort((a, b) => card(b.iid).cost - card(a.iid).cost || cardScore(card(b.iid)) - cardScore(card(a.iid)))[0]!;
         }
+
         case "attack": {
           const attacks = legal.filter((a): a is Extract<Action, { type: "attack" }> => a.type === "attack");
-          if (attacks.length === 0) return has("endAttack")!;
-          const mine = (iid: number) => view.self.battle.find((c) => c.iid === iid)!;
-          const theirs = (iid: number) => view.opponent.battle.find((c) => c.iid === iid)!;
-          // 1. finish the game
-          if (view.opponent.shieldCount === 0) {
-            const lethal = attacks.find((a) => a.target === "player");
-            if (lethal) return lethal;
+          if (attacks.length === 0) return first("endAttack")!;
+          const mine = (iid: number) => view.self.battle.find((c) => c.iid === iid)!.card;
+          const theirs = (iid: number) => view.opponent.battle.find((c) => c.iid === iid)!.card;
+          const face = attacks.filter((a) => a.target === "player");
+
+          // 1. finish the game: shields are gone. Unblockable / unstoppable attackers first.
+          if (view.opponent.shieldCount === 0 && face.length > 0)
+            return face.sort((a, b) => Number(survivesBlocks(view, mine(b.attacker), "player")) - Number(survivesBlocks(view, mine(a.attacker), "player")))[0]!;
+
+          // 2. destroy a creature we beat (most valuable target first; the cheapest attacker that wins)
+          const onCreatures = attacks.filter((a): a is typeof a & { target: number } => a.target !== "player");
+          const wins = onCreatures.filter((a) => atk(mine(a.attacker)) > def(theirs(a.target)) && !has(theirs(a.target), "slayer"));
+          if (wins.length > 0) {
+            wins.sort((a, b) => cardScore(theirs(b.target)) - cardScore(theirs(a.target)) || cardScore(mine(a.attacker)) - cardScore(mine(b.attacker)));
+            return wins[0]!;
           }
-          // 2. destroy a tapped creature we beat outright (most valuable first)
-          const kills = attacks
-            .filter((a) => a.target !== "player" && mine(a.attacker).card.power > theirs(a.target as number).card.power)
-            .sort((a, b) => theirs(b.target as number).card.cost - theirs(a.target as number).card.cost);
-          if (kills.length > 0) {
-            // use the weakest attacker that still wins
-            const target = kills[0]!.target;
-            return kills.filter((a) => a.target === target).sort((a, b) => mine(a.attacker).card.power - mine(b.attacker).card.power)[0]!;
-          }
-          // 3. trade into a clearly more expensive creature
-          const trade = attacks.find((a) => {
-            if (a.target === "player") return false;
+
+          // 3. trade into a clearly better creature (equal power, or our slayer)
+          const trade = onCreatures.find((a) => {
+            const m = mine(a.attacker);
             const t = theirs(a.target);
-            return mine(a.attacker).card.power === t.card.power && t.card.cost - mine(a.attacker).card.cost >= p.tradeCostMargin;
+            const both = atk(m) === def(t) || has(m, "slayer") || has(t, "slayer");
+            return both && cardScore(t) - cardScore(m) >= p.tradeScoreMargin;
           });
           if (trade) return trade;
-          // 4. break shields with attackers that are safe from a counter-attack (or when racing)
-          const safe = (c: SeenCreature) => threats(view).every((t) => t.card.power <= c.card.power);
-          const face = attacks
-            .filter((a) => a.target === "player")
-            .filter((a) => safe(mine(a.attacker)) || view.opponent.shieldCount <= p.aggressiveAtShields)
-            .sort((a, b) => mine(b.attacker).card.power - mine(a.attacker).card.power);
-          if (face.length > 0) return face[0]!;
-          return has("endAttack")!;
+
+          // 4. break shields: with attackers that survive any block and any counter-attack,
+          //    or with anything when the opponent is low on shields. Breakers first.
+          const racing = view.opponent.shieldCount <= p.aggressiveAtShields;
+          const safeFromCounter = (c: SimCard) => view.opponent.battle.every((t) => has(t.card, "cannotAttack") || atk(t.card) <= def(c));
+          const goodFace = face
+            .filter((a) => racing || (survivesBlocks(view, mine(a.attacker), "player") && safeFromCounter(mine(a.attacker))))
+            .sort((a, b) => breaks(mine(b.attacker), 5) - breaks(mine(a.attacker), 5) || atk(mine(b.attacker)) - atk(mine(a.attacker)));
+          if (goodFace.length > 0) return goodFace[0]!;
+          return first("endAttack")!;
         }
+
+        case "block": {
+          const blocks = legal.filter((a): a is Extract<Action, { type: "block" }> => a.type === "block");
+          const at = view.attack;
+          if (!at || blocks.length === 0) return first("noBlock")!;
+          const A = at.attacker.card;
+          const B = (iid: number) => view.self.battle.find((c) => c.iid === iid)!.card;
+          const cheapest = () => blocks.sort((a, b) => cardScore(B(a.blocker)) - cardScore(B(b.blocker)))[0]!;
+          const survivors = blocks.filter((b) => def(B(b.blocker)) > atk(A) && !has(A, "slayer"));
+          // a. the attack would win the game: always block (a survivor if possible)
+          if (at.target === "player" && view.self.shieldCount === 0) return survivors[0] ?? cheapest();
+          // b. our blocker survives: block with the least valuable survivor
+          if (survivors.length > 0) return survivors.sort((a, b) => cardScore(B(a.blocker)) - cardScore(B(b.blocker)))[0]!;
+          // c. a good trade
+          const trade = blocks.find((b) => {
+            const both = def(B(b.blocker)) === atk(A) || has(A, "slayer") || has(B(b.blocker), "slayer");
+            return both && cardScore(A) - cardScore(B(b.blocker)) >= p.blockTradeMargin;
+          });
+          if (trade) return trade;
+          // d. protect a more valuable creature (ガードマン etc.)
+          if (at.target !== "player" && atk(A) >= def(at.target.card)) {
+            const saved = cardScore(at.target.card);
+            const cheap = cheapest();
+            if (cardScore(B(cheap.blocker)) < saved) return cheap;
+          }
+          // e. chump-block a breaker when shields are low
+          if (at.target === "player" && breaks(A, view.self.shieldCount) >= 2 && view.self.shieldCount <= p.chumpBlockAtShields) return cheapest();
+          return first("noBlock")!;
+        }
+
+        case "trigger":
+          return (p.useTriggers && first("useTrigger")) || first("doneTriggers")!;
+
         case "breakShield":
-          return legal[0]!;
         default:
           return legal[0]!;
       }

@@ -3,6 +3,7 @@
  * shown, including draws and broken shields. Built by replaying the record, so each turn header
  * can show the board as it was.
  */
+import { abilityLabel, breaks } from "./abilities.js";
 import { Game, type Event } from "./engine.js";
 import type { GameRecord } from "./runner.js";
 import { cardOf, other, type GameState, type PlayerId } from "./state.js";
@@ -14,16 +15,17 @@ export function playerLabel(r: GameRecord, p: PlayerId) {
 }
 
 function deckLines(r: GameRecord, p: PlayerId): string[] {
-  const counts = new Map<string, { name: string; cost: number; power: number; civs: string; n: number }>();
+  const counts = new Map<string, { name: string; cost: number; power: number; civs: string; label: string; n: number }>();
   for (const c of r.decks[p]) {
-    const e = counts.get(c.id) ?? { name: c.name, cost: c.cost, power: c.power, civs: c.civs.join("/") || "無色", n: 0 };
+    const e = counts.get(c.id) ?? { name: c.name, cost: c.cost, power: c.power, civs: c.civs.join("/") || "無色", label: abilitiesLabel(c), n: 0 };
     e.n += 1;
     counts.set(c.id, e);
   }
-  return [...counts.values()].map((c) => `  ${c.n} 《${c.name}》 ${c.civs} コスト${c.cost} パワー${c.power}`);
+  return [...counts.values()].map((c) => `  ${c.n} 《${c.name}》 ${c.civs} コスト${c.cost} パワー${c.power} ${c.label}`.trimEnd());
 }
 
 const civLabel = (civs: string[]) => civs.join("/") || "無色";
+const abilitiesLabel = (c: { abilities: import("./abilities.js").Ability[] }) => (c.abilities.length ? `【${c.abilities.map(abilityLabel).join("・")}】` : "");
 
 /** "火2・水1" — civilizations of the tapped mana cards (a multi-colored card counts for each of its civs). */
 function manaLabel(s: GameState, iids: number[]) {
@@ -59,21 +61,32 @@ export function recordToText(r: GameRecord): string {
         out.push(`  ドロー ${name(s, e.iid)}`);
         return;
       case "charge":
-        out.push(`  マナチャージ ${name(s, e.iid)}${e.tapped ? "（多色のためタップ）" : ""}`);
+        out.push(`  マナチャージ ${name(s, e.iid)}${e.tapped ? "（タップして置く）" : ""}`);
         return;
       case "summon": {
         const c = cardOf(s, e.iid);
-        out.push(`  召喚 ${name(s, e.iid)}（${civLabel(c.civs)}・コスト${c.cost}・パワー${c.power}）← マナ ${manaLabel(s, e.mana)} をタップ`);
+        out.push(
+          `  召喚 ${name(s, e.iid)}${abilitiesLabel(c)}（${civLabel(c.civs)}・コスト${c.cost}・パワー${c.power}）← マナ ${manaLabel(s, e.mana)} をタップ`,
+        );
         return;
       }
-      case "attack":
-        out.push(`  攻撃 ${name(s, e.attacker)} → ${e.target === "player" ? "プレイヤー" : name(s, e.target)}`);
+      case "attack": {
+        const n = e.target === "player" ? breaks(cardOf(s, e.attacker), s.players[other(e.player)].shields.length) : 1;
+        out.push(`  攻撃 ${name(s, e.attacker)}${n > 1 ? `（${n}枚ブレイク）` : ""} → ${e.target === "player" ? "プレイヤー" : name(s, e.target)}`);
+        return;
+      }
+      case "block":
+        out.push(`    ブロック ${name(s, e.blocker)}（${who(e.player)}）`);
         return;
       case "battle": {
         const d = e.destroyed.map((iid) => name(s, iid)).join("と");
-        out.push(`    バトル ${e.attackerPower} 対 ${e.defenderPower}：${d} を破壊`);
+        const slain = e.slain.length ? `、スレイヤーで ${e.slain.map((iid) => name(s, iid)).join("と")} を破壊` : "";
+        out.push(`    バトル ${e.attackerPower} 対 ${e.defenderPower}：${d} を破壊${slain}`);
         return;
       }
+      case "trigger":
+        out.push(`    S・トリガー ${name(s, e.iid)} を召喚（${who(e.player)}）`);
+        return;
       case "break":
         out.push(`    シールドをブレイク：${name(s, e.iid)} が手札へ（残り${e.shieldsLeft}）`);
         return;

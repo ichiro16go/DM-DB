@@ -5,8 +5,9 @@
  *                  [--out=data/sim/<time>] [--max-records=20] [--quiet]
  *
  * --deck-a / --deck-b:
- *   火 / 火自然          auto-generated from the DB's vanilla creatures of those civilizations
- *   deck:<id>            a deck saved in the deck editor (only vanilla creatures are allowed in Phase 1)
+ *   火 / 火自然          auto-generated from the DB's creatures of those civilizations that the simulator supports
+ *   vanilla:火           the same, vanilla creatures only
+ *   deck:<id>            a deck saved in the deck editor (every card must be supported)
  * --agent-a / --agent-b: greedy | random
  *
  * Output: summary.json / summary.txt, and game-NNNN.json (replayable) + game-NNNN.txt (棋譜) for
@@ -50,14 +51,19 @@ async function main() {
   const db = openDb(arg("db") ?? DEFAULT_DB_PATH);
   const engine = new SearchEngine(db);
 
-  // Card pool: vanilla creatures legal in オリジナル.
-  const pool = engine.search("is:vanilla type=クリーチャー f:original", { pageSize: 1000, unique: "cards" }).items.flatMap((c) => {
-    try {
-      return [fromCardItem(c)];
-    } catch {
-      return [];
+  // Card pool: creatures legal in オリジナル whose every ability the simulator supports.
+  const pool: SimCard[] = [];
+  for (let page = 1; ; page++) {
+    const r = engine.search("type=クリーチャー f:original", { pageSize: 500, page, unique: "cards" });
+    for (const c of r.items) {
+      try {
+        pool.push(fromCardItem(c));
+      } catch {
+        // unsupported card (evolution, ability not in the table …)
+      }
     }
-  });
+    if (page * 500 >= r.total) break;
+  }
 
   const deckRng = new Rng(seed).fork(99);
   const deckOf = async (spec: string): Promise<SimCard[]> => {
@@ -74,7 +80,10 @@ async function main() {
       }
       return out;
     }
-    return generateDeck(pool, { civs: parseCivs(spec) }, deckRng);
+    // "vanilla:火" = vanilla creatures only (to compare with ability decks)
+    const vanilla = spec.startsWith("vanilla:");
+    const cards = vanilla ? pool.filter((c) => c.abilities.length === 0) : pool;
+    return generateDeck(cards, { civs: parseCivs(vanilla ? spec.slice(8) : spec) }, deckRng);
   };
   const decks: [SimCard[], SimCard[]] = [await deckOf(arg("deck-a") ?? "火"), await deckOf(arg("deck-b") ?? "水")];
   const agents: [Agent, Agent] = [agentOf(arg("agent-a") ?? "greedy"), agentOf(arg("agent-b") ?? "greedy")];
