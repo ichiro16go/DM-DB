@@ -6,7 +6,8 @@
 import { battlePower, breaks, has } from "../abilities.js";
 import type { Action } from "../actions.js";
 import type { SimCard } from "../cards.js";
-import { cardScore } from "../deckgen.js";
+import { cardScore, effectScore } from "../deckgen.js";
+import type { Effect } from "../effects/types.js";
 import type { PlayerView, SeenCard, SeenCreature } from "../view.js";
 import type { Agent } from "./agent.js";
 
@@ -25,6 +26,8 @@ export interface GreedyParams {
   chumpBlockAtShields: number;
   /** use S・トリガー creatures when shields are broken */
   useTriggers: boolean;
+  /** decline optional card draws when my deck has this many cards or fewer (avoid decking out) */
+  stopDrawingAtDeck: number;
 }
 
 export const DEFAULT_GREEDY: GreedyParams = {
@@ -35,7 +38,23 @@ export const DEFAULT_GREEDY: GreedyParams = {
   blockTradeMargin: 1,
   chumpBlockAtShields: 2,
   useTriggers: true,
+  stopDrawingAtDeck: 5,
 };
+
+const spellEffect = (c: SimCard): Effect | null => {
+  const a = c.abilities.find((x) => x.kind === "spell");
+  return a && a.kind === "spell" ? a.effect : null;
+};
+
+/** Does the effect need opponent creatures to do anything (removal), and are there none? Then casting is a waste. */
+function pointless(view: PlayerView, e: Effect): boolean {
+  const steps = Array.isArray(e) ? e : e.modes.flat();
+  const needsOpp =
+    steps.length > 0 &&
+    steps.every((st) => st.op !== "select" || (st.from.owner === "opponent" && st.from.zone === "battle")) &&
+    steps.some((st) => st.op === "select");
+  return needsOpp && view.opponent.battle.length === 0;
+}
 
 const civsIn = (cards: SimCard[]) => new Set(cards.flatMap((c) => c.civs));
 const atk = (c: SimCard) => battlePower(c, true);
@@ -76,9 +95,18 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
         }
 
         case "main": {
+          const card = (iid: number) => view.hand.find((h) => h.iid === iid)!.card;
+          // useful spells first (removal while there are targets), most valuable first
+          const casts = legal
+            .filter((a): a is Extract<Action, { type: "cast" }> => a.type === "cast")
+            .filter((a) => {
+              const e = spellEffect(card(a.iid));
+              return !e || !pointless(view, e);
+            })
+            .sort((a, b) => cardScore(card(b.iid)) - cardScore(card(a.iid)));
+          if (casts.length > 0) return casts[0]!;
           const summons = legal.filter((a): a is Extract<Action, { type: "summon" }> => a.type === "summon");
           if (summons.length === 0) return first("endMain")!;
-          const card = (iid: number) => view.hand.find((h) => h.iid === iid)!.card;
           // the most expensive castable creature (uses the mana best), then the best score
           return summons.sort((a, b) => card(b.iid).cost - card(a.iid).cost || cardScore(card(b.iid)) - cardScore(card(a.iid)))[0]!;
         }
@@ -153,6 +181,41 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
 
         case "trigger":
           return (p.useTriggers && first("useTrigger")) || first("doneTriggers")!;
+
+        case "effect": {
+          const pr = view.prompt;
+          if (!pr) return legal[0]!;
+          switch (pr.type) {
+            case "order":
+              return legal[0]!;
+            case "optional":
+              if (pr.what === "draw" && view.self.deckCount <= p.stopDrawingAtDeck) return first("no")!;
+              return first("yes")!;
+            case "mode": {
+              // the best remaining mode by its score
+              const a = pr.source.card.abilities.find((x) => (x.kind === "spell" || x.kind === "triggered") && !Array.isArray(x.effect));
+              const e = a && (a.kind === "spell" || a.kind === "triggered") ? a.effect : null;
+              const modes = legal.filter((x): x is Extract<Action, { type: "mode" }> => x.type === "mode");
+              if (!e || Array.isArray(e)) return modes[0]!;
+              return modes.sort((x, y) => effectScore(e.modes[y.index]!) - effectScore(e.modes[x.index]!))[0]!;
+            }
+            case "pick": {
+              const picks = legal.filter((x): x is Extract<Action, { type: "pick" }> => x.type === "pick");
+              const value = (iid: number) => {
+                const c = pr.candidates.find((x) => x.iid === iid)!;
+                const v = c.card ? cardScore(c.card) : 0;
+                return c.owner === view.me ? -v : v; // take the opponent's best, give up my worst
+              };
+              const best = picks.sort((x, y) => value(y.iid) - value(x.iid))[0];
+              const done = first("donePicking");
+              if (!best) return done!;
+              // beyond the minimum, only keep picking the opponent's things
+              if (done && pr.picked.length >= pr.min && pr.candidates.find((c) => c.iid === best.iid)!.owner === view.me) return done;
+              return best;
+            }
+          }
+          return legal[0]!;
+        }
 
         case "breakShield":
         default:

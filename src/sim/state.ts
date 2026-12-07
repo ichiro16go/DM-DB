@@ -1,4 +1,5 @@
 import type { SimCard } from "./cards.js";
+import type { Effect, Step, Until } from "./effects/types.js";
 import type { SimConfig } from "./config.js";
 
 export type PlayerId = 0 | 1;
@@ -32,15 +33,66 @@ export interface PlayerState {
   battle: Creature[];
   shields: number[]; // face down; index = position
   graveyard: number[];
+  /** a spell being cast (until it finishes resolving) */
+  resolving: number[];
   chargesThisTurn: number;
 }
+
+/** An ability waiting to be resolved (triggered ability or spell). */
+export interface PendingAbility {
+  id: number;
+  controller: PlayerId;
+  source: number; // iid of the card
+  spell: boolean; // a spell: goes to the graveyard after resolving
+  optional: boolean;
+  effect: Effect;
+}
+
+/** The ability being resolved now. */
+export interface ExecFrame {
+  ability: PendingAbility;
+  steps: Step[] | null; // null until modes are chosen
+  modes: number[]; // chosen mode indexes (modal effects)
+  pc: number;
+  vars: Record<string, number[]>;
+  /** answer to the pending optional question for the current step / ability */
+  answered: boolean;
+  started: boolean; // optional ability accepted (or not optional)
+}
+
+/** A question to a player in the middle of resolving effects (phase "effect"). */
+export type Prompt =
+  | { type: "order"; player: PlayerId; options: number[] } // which of my pending abilities resolves next
+  | { type: "optional"; player: PlayerId; what: string } // 「〜してもよい」
+  | { type: "mode"; player: PlayerId; options: number; left: number; repeat: boolean }
+  | { type: "pick"; player: PlayerId; as: string; candidates: number[]; picked: number[]; min: number; max: number };
+
+/** What to do after the pending abilities are resolved (data only, so the state stays cloneable). */
+export type Continuation =
+  | { k: "phase"; phase: "charge" | "main" | "attack"; decider: PlayerId }
+  | { k: "drawStep" }
+  | { k: "afterAttack" }
+  | { k: "blockedBattle"; blocker: number }
+  | { k: "triggerStep" }
+  | { k: "nextTurn" };
+
+/** A temporary change (「このターン、パワー+N」「攻撃できない」). Removed when it expires or the creature leaves. */
+export interface Modifier {
+  iid: number;
+  kind: "power" | "cannotAttack" | "cannotBlock";
+  plus?: number;
+  /** expires at the end of `turn` (endOfTurn) or at the start of `turn` (nextOwnTurn) */
+  expires: { turn: number; at: "end" | "start" };
+}
+export type { Until };
 
 /**
  * charge / main / attack / breakShield: the active player decides.
  * block / trigger: the attacked player decides (state.decider).
+ * effect: whoever the current prompt asks (resolving spells and triggered abilities).
  */
-export type Phase = "charge" | "main" | "attack" | "block" | "breakShield" | "trigger" | "over";
-export type EndReason = "directAttack" | "deckOut" | "turnLimit";
+export type Phase = "charge" | "main" | "attack" | "block" | "breakShield" | "trigger" | "effect" | "over";
+export type EndReason = "directAttack" | "deckOut" | "turnLimit" | "loopLimit";
 
 export interface GameState {
   config: SimConfig;
@@ -58,6 +110,15 @@ export interface GameState {
   pendingBreak: { attacker: number; remaining: number; broken: number[] } | null;
   /** S・トリガー cards (in the defender's hand) that may still be used */
   pendingTriggers: number[];
+  /** abilities waiting to resolve, in trigger order */
+  queue: PendingAbility[];
+  exec: ExecFrame | null;
+  prompt: Prompt | null;
+  continuations: Continuation[];
+  modifiers: Modifier[];
+  /** abilities resolved since the last player action (loop guard) */
+  chain: number;
+  nextAbilityId: number;
   winner: PlayerId | null; // null with phase "over" = draw
   endReason: EndReason | null;
 }
@@ -68,4 +129,5 @@ export const activePlayer = (s: GameState) => s.players[s.active];
 export const cloneState = (s: GameState): GameState => structuredClone(s);
 
 /** Total cards a player owns across all zones (invariant: always the deck size). */
-export const cardCount = (p: PlayerState) => p.deck.length + p.hand.length + p.mana.length + p.battle.length + p.shields.length + p.graveyard.length;
+export const cardCount = (p: PlayerState) =>
+  p.deck.length + p.hand.length + p.mana.length + p.battle.length + p.shields.length + p.graveyard.length + p.resolving.length;

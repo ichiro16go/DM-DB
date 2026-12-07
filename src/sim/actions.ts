@@ -1,4 +1,4 @@
-import { cannotAttackAny, cannotAttackPlayer, has } from "./abilities.js";
+import { battlePower, cannotAttackAny, cannotAttackPlayer, has } from "./abilities.js";
 import type { SimCard } from "./cards.js";
 import { cardOf, other, type Creature, type GameState, type ManaSlot, type PlayerId } from "./state.js";
 
@@ -7,6 +7,7 @@ export type Action =
   | { type: "charge"; iid: number }
   | { type: "skipCharge" }
   | { type: "summon"; iid: number; mana?: number[] }
+  | { type: "cast"; iid: number; mana?: number[] }
   | { type: "endMain" }
   | { type: "attack"; attacker: number; target: "player" | number }
   | { type: "endAttack" }
@@ -14,7 +15,14 @@ export type Action =
   | { type: "noBlock" }
   | { type: "breakShield"; index: number }
   | { type: "useTrigger"; iid: number }
-  | { type: "doneTriggers" };
+  | { type: "doneTriggers" }
+  // while resolving effects (phase "effect")
+  | { type: "resolve"; id: number }
+  | { type: "yes" }
+  | { type: "no" }
+  | { type: "mode"; index: number }
+  | { type: "pick"; iid: number }
+  | { type: "donePicking" };
 
 /**
  * Choose untapped mana to pay for `card`: `cost` cards, with at least one card of each of the
@@ -60,6 +68,15 @@ export function validPayment(s: GameState, slots: ManaSlot[], card: SimCard, man
   return planPayment(s, chosen as ManaSlot[], card) !== null;
 }
 
+/** Current battle power: printed power, its abilities, and temporary modifiers (「このターン、+N」). */
+export function currentPower(s: GameState, iid: number, attacking: boolean): number {
+  let p = battlePower(cardOf(s, iid), attacking);
+  for (const m of s.modifiers) if (m.iid === iid && m.kind === "power") p += m.plus ?? 0;
+  return p;
+}
+
+const hasMod = (s: GameState, iid: number, kind: "cannotAttack" | "cannotBlock") => s.modifiers.some((m) => m.iid === iid && m.kind === kind);
+
 /** Entered the battle zone this turn (summoning sickness). */
 export const isSick = (s: GameState, c: Creature) => c.enteredTurn >= s.turn;
 
@@ -75,7 +92,7 @@ export const isProtected = (s: GameState, c: Creature) => (c.protectedUntilTurn 
  */
 export function attackTargets(s: GameState, c: Creature): ("player" | number)[] {
   const card = cardOf(s, c.iid);
-  if (c.tapped || cannotAttackAny(card)) return [];
+  if (c.tapped || cannotAttackAny(card) || hasMod(s, c.iid, "cannotAttack")) return [];
   const sick = isSick(s, c);
   const speed = has(card, "speedAttacker");
   const mach = has(card, "machFighter") && sick;
@@ -93,7 +110,7 @@ export function attackTargets(s: GameState, c: Creature): ("player" | number)[] 
 export function blockersFor(s: GameState, defender: PlayerId, attacker: number, target: "player" | number): number[] {
   if (has(cardOf(s, attacker), "unblockable")) return [];
   return s.players[defender].battle
-    .filter((c) => !c.tapped && c.iid !== target)
+    .filter((c) => !c.tapped && c.iid !== target && !hasMod(s, c.iid, "cannotBlock"))
     .filter((c) => has(cardOf(s, c.iid), "blocker") || (target !== "player" && has(cardOf(s, c.iid), "guardman")))
     .map((c) => c.iid);
 }
@@ -121,7 +138,7 @@ export function legalActions(s: GameState): Action[] {
       return [
         ...sameCardOnce(me.hand)
           .filter((iid) => planPayment(s, me.mana, cardOf(s, iid)) !== null)
-          .map((iid): Action => ({ type: "summon", iid })),
+          .map((iid): Action => (cardOf(s, iid).type === "spell" ? { type: "cast", iid } : { type: "summon", iid })),
         { type: "endMain" },
       ];
     case "attack": {
@@ -138,6 +155,24 @@ export function legalActions(s: GameState): Action[] {
       return opp.shields.map((_, index): Action => ({ type: "breakShield", index }));
     case "trigger":
       return [...s.pendingTriggers.map((iid): Action => ({ type: "useTrigger", iid })), { type: "doneTriggers" }];
+    case "effect": {
+      const pr = s.prompt!;
+      switch (pr.type) {
+        case "order":
+          return pr.options.map((id): Action => ({ type: "resolve", id }));
+        case "optional":
+          return [{ type: "yes" }, { type: "no" }];
+        case "mode":
+          return Array.from({ length: pr.options }, (_, index): Action => ({ type: "mode", index }));
+        case "pick": {
+          const left = pr.candidates.filter((iid) => !pr.picked.includes(iid));
+          const out: Action[] = pr.picked.length < pr.max ? left.map((iid): Action => ({ type: "pick", iid })) : [];
+          if (pr.picked.length >= pr.min || left.length === 0) out.push({ type: "donePicking" });
+          return out;
+        }
+      }
+      break;
+    }
     case "over":
       return [];
   }

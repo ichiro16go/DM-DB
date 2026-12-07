@@ -14,7 +14,7 @@ export interface SimCard {
   civs: Civ[]; // empty = 無色 (no civ needed to pay)
   cost: number;
   power: number;
-  type: "creature";
+  type: "creature" | "spell"; // spells have power 0
   abilities: Ability[];
   /** the printed ability lines (for records) */
   text?: string[];

@@ -20,6 +20,10 @@ export interface SimConfig {
   maxTurns: number;
   /** copies of one card allowed in a deck */
   maxCopies: number;
+  /** abilities resolved in a row after one player action before the game is called a draw (endless loop guard) */
+  maxChainedAbilities: number;
+  /** simultaneous triggers: the turn player's resolve first (true), or the other player's */
+  turnPlayerFirst: boolean;
 }
 
 export const DEFAULT_CONFIG: SimConfig = {
@@ -33,4 +37,6 @@ export const DEFAULT_CONFIG: SimConfig = {
   breaksPerAttack: 1,
   maxTurns: 100,
   maxCopies: 4,
+  maxChainedAbilities: 200,
+  turnPlayerFirst: true,
 };

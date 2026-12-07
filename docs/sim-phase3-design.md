@@ -2,6 +2,13 @@
 
 前提：[sim-design.md](sim-design.md)（Phase 1）、[sim-phase2-design.md](sim-phase2-design.md)（Phase 2）。
 
+**実装状況**：3a-1（エンジンと部品）実装済み（`src/sim/engine.ts`、`src/sim/effects/`、テスト `test/sim-effects.test.ts`）。3a-2（文法・名前付きの能力・不足一覧）と 3b はこれから。
+
+実装で決めた細部：
+- 操作（`destroy` など）の対象は、`select` で選んだ変数か `"self"`（その能力のカード）だけにした（対象の条件は必ず `select` に書く。DSL を読みやすくするため）
+- 相手の手札を「見ないで選ぶ」は乱数、それ以外の手札の捨て方は捨てる本人が選ぶ
+- 効果で山札から置く・引く時も、山札が0枚になった時点で負け
+
 ## 決めたこと
 
 - **変換の進め方**：Phase 3a では効果の仕組みと手書きの文法を作る。Phase 3b では残りのカードを Claude で変換し、文法の結果と照合して正確さを測ってから使う
@@ -31,14 +38,14 @@ type Effect = Step[] | { chooseModes: number; modes: Step[][] };
 
 type Step =
   | { op: "select"; as: string; from: Selector; count: number | "all"; chooser: "self" | "opponent"; upTo?: boolean; random?: boolean }
-  | { op: "destroy" | "bounce" | "tap" | "untap" | "toMana" | "toGraveyard" | "toDeckBottom" | "toShield"; target: string /* select の as */ | Selector }
+  | { op: "destroy" | "toHand" | "tap" | "untap" | "toMana" | "toGraveyard" | "toDeckBottom" | "toShield"; target: string /* select の as、または "self" */ }
   | { op: "draw"; n: number; upTo?: boolean }
   | { op: "mill" | "manaFromDeck" | "shieldFromDeck"; n: number }
   | { op: "discard"; player: "opponent" | "self"; n: number; random: boolean }
   | { op: "battle"; target: string }                         // このクリーチャーとバトル
   | { op: "power"; target: string | "self"; plus: number; until: "endOfTurn" }
-  | { op: "cannotAttack"; target: string; until: "endOfTurn" | "yourNextTurnStart" }
-  | { op: "returnToHand"; from: Selector; count: number };   // 墓地やマナから手札へ
+  | { op: "cannotAttack"; target: string; until: "endOfTurn" | "nextOwnTurn"; alsoBlock?: boolean };
+// どの手順にも optional（「〜してもよい」）を付けられる。墓地やマナから手札へは select ＋ toHand
 
 type Selector = {
   zone: "battle" | "hand" | "mana" | "graveyard" | "shield" | "deck";

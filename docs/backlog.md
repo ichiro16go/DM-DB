@@ -47,7 +47,7 @@
 - 内容：1手ずつ盤面を再生できるページ。シミュレータ Phase 1（`docs/sim-design.md`）が終わってから
 
 ### T-010 シミュレーション Phase 3：効果（呪文・誘発する能力）
-- 状態：設計済み（[sim-phase3-design.md](sim-phase3-design.md)）
+- 状態：3a-1 完了、3a-2 から（[sim-phase3-design.md](sim-phase3-design.md)）
 - 内容：3a 効果の仕組み＋手書きの文法＋名前付きの能力（G・ストライク、EXライフ、チャージャー、スーパー・S・トリガー、パワード・ブレイカー、シールド・セイバー）／3b Claude による変換と検証
 
 ### T-007 シミュレーション：探索型AI・Claude のエージェント

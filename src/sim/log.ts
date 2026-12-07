@@ -8,7 +8,15 @@ import { Game, type Event } from "./engine.js";
 import type { GameRecord } from "./runner.js";
 import { cardOf, other, type GameState, type PlayerId } from "./state.js";
 
-const REASON = { directAttack: "とどめ（ダイレクトアタック）", deckOut: "山札切れ", turnLimit: "上限ターン数" } as const;
+const REASON = { directAttack: "とどめ（ダイレクトアタック）", deckOut: "山札切れ", turnLimit: "上限ターン数", loopLimit: "能力の連鎖が上限" } as const;
+const MOVE_TO = {
+  hand: "手札へ",
+  mana: "マナゾーンへ",
+  graveyard: "墓地へ",
+  deckBottom: "山札の下へ",
+  shield: "シールドへ",
+  battle: "バトルゾーンへ",
+} as const;
 
 export function playerLabel(r: GameRecord, p: PlayerId) {
   return `${p === 0 ? "A" : "B"}（${r.agents[p]}・${p === r.first ? "先攻" : "後攻"}）`;
@@ -43,6 +51,7 @@ export function recordToText(r: GameRecord): string {
   for (const p of [0, 1] as PlayerId[]) out.push(`デッキ ${playerLabel(r, p)}`, ...deckLines(r, p), "");
   out.push("## 進行", "");
 
+  let battleDestroyed = new Set<number>();
   const render = (s: GameState, e: Event) => {
     switch (e.t) {
       case "start":
@@ -79,11 +88,37 @@ export function recordToText(r: GameRecord): string {
         out.push(`    ブロック ${name(s, e.blocker)}（${who(e.player)}）`);
         return;
       case "battle": {
+        battleDestroyed = new Set([...e.destroyed, ...e.slain]);
         const d = e.destroyed.map((iid) => name(s, iid)).join("と");
         const slain = e.slain.length ? `、スレイヤーで ${e.slain.map((iid) => name(s, iid)).join("と")} を破壊` : "";
         out.push(`    バトル ${e.attackerPower} 対 ${e.defenderPower}：${d} を破壊${slain}`);
         return;
       }
+      case "cast":
+        out.push(
+          e.free
+            ? `    ${who(e.player)} が ${name(s, e.iid)} を唱える（S・トリガー、コストなし）`
+            : `  呪文 ${name(s, e.iid)}（${civLabel(cardOf(s, e.iid).civs)}・コスト${cardOf(s, e.iid).cost}）を唱える ← マナ ${manaLabel(s, e.mana)} をタップ`,
+        );
+        return;
+      case "ability":
+        if (e.spell) return; // the cast line says it
+        out.push(`    ${name(s, e.source)} の能力${e.skipped ? "を使わない" : ""}（${who(e.player)}）`);
+        return;
+      case "move":
+        if (e.reason === "destroy" && battleDestroyed.has(e.iid)) return; // already in the battle line
+        out.push(`      ${name(s, e.iid)} ${e.reason === "destroy" ? "を破壊" : `→ ${MOVE_TO[e.to]}`}`);
+        return;
+      case "tap":
+        out.push(`      ${name(s, e.iid)} を${e.tapped ? "タップ" : "アンタップ"}`);
+        return;
+      case "discard":
+        return; // the move line says it
+      case "modifier":
+        out.push(
+          `      ${name(s, e.iid)} ${e.kind === "power" ? `パワー${(e.plus ?? 0) >= 0 ? "+" : ""}${e.plus}` : e.kind === "cannotAttack" ? "は攻撃できない" : "はブロックできない"}`,
+        );
+        return;
       case "trigger":
         out.push(`    S・トリガー ${name(s, e.iid)} を召喚（${who(e.player)}）`);
         return;
@@ -123,6 +158,6 @@ export function summaryToText(s: import("./runner.js").Summary): string {
     `引き分け: ${s.draws}`,
     `先攻の勝ち: ${s.firstPlayerWins}（${pct(s.firstPlayerWins)}） / 後攻の勝ち: ${s.secondPlayerWins}（${pct(s.secondPlayerWins)}）`,
     `平均ターン数: ${s.avgTurns}`,
-    `決着: とどめ ${s.reasons.directAttack} / 山札切れ ${s.reasons.deckOut} / 上限ターン ${s.reasons.turnLimit}`,
+    `決着: とどめ ${s.reasons.directAttack} / 山札切れ ${s.reasons.deckOut} / 上限ターン ${s.reasons.turnLimit}${s.reasons.loopLimit ? ` / 連鎖上限 ${s.reasons.loopLimit}` : ""}`,
   ].join("\n");
 }

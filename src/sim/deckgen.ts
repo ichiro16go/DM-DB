@@ -4,6 +4,7 @@
  * replay even after the DB changes.
  */
 import type { Ability, AbilityKind } from "./abilities.js";
+import type { Effect, Step, StepOp } from "./effects/types.js";
 import type { Civ, SimCard } from "./cards.js";
 import { DEFAULT_CONFIG } from "./config.js";
 import type { Rng } from "./rng.js";
@@ -39,7 +40,53 @@ export const ABILITY_SCORE: Record<AbilityKind, number | ((a: Ability) => number
   cannotAttack: (a) => (a.kind === "cannotAttack" && a.target === "any" ? -3 : -1.5),
   unblockable: 1.5,
   manaTapped: -0.3,
+  spell: (a) => (a.kind === "spell" ? effectScore(a.effect) : 0),
+  triggered: (a) => (a.kind === "triggered" ? effectScore(a.effect) * (a.when === "enter" ? 1 : a.when === "attack" ? 0.8 : 0.6) : 0),
 };
+
+/**
+ * Value of one effect step (judgement values, tunable). Steps that act on selected cards are
+ * weighted by how many cards the preceding select takes ("all" counts as 2).
+ */
+export const EFFECT_SCORE: Partial<Record<StepOp, number>> = {
+  destroy: 2.5,
+  toHand: 1.5,
+  toMana: 1.2,
+  toGraveyard: 2.2,
+  toDeckBottom: 2.2,
+  toShield: 1.2,
+  tap: 0.6,
+  untap: 0.3,
+  draw: 1,
+  manaFromDeck: 1,
+  shieldFromDeck: 1,
+  mill: 0,
+  discard: 1,
+  battle: 1.5,
+  power: 0.3,
+  cannotAttack: 0.6,
+};
+
+export function effectScore(e: Effect): number {
+  const steps = (xs: Step[]) => {
+    let total = 0;
+    const counts = new Map<string, number>();
+    for (const st of xs) {
+      if (st.op === "select") {
+        // selecting the opponent's things is the useful direction for removal; own things count less
+        counts.set(st.as, (st.count === "all" ? 2 : st.count) * (st.from.owner === "self" ? 0.5 : 1));
+        continue;
+      }
+      const w = EFFECT_SCORE[st.op] ?? 0;
+      const n = "n" in st ? st.n : "target" in st ? (counts.get(st.target) ?? 1) : 1;
+      total += w * n * (st.optional ? 0.9 : 1);
+    }
+    return total;
+  };
+  if (Array.isArray(e)) return steps(e);
+  const best = e.modes.map(steps).sort((a, b) => b - a);
+  return best.slice(0, e.chooseModes).reduce((a, b) => a + b, 0);
+}
 
 /** How good a card is for its cost (used to build decks and by the rule-based agent). */
 export function cardScore(c: SimCard): number {

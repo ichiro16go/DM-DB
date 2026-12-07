@@ -1,17 +1,41 @@
 /**
- * Duel Masters rules engine. Phase 1: vanilla rules; Phase 2: keyword abilities (abilities.ts). Pure: no I/O, no clock, randomness only
- * from the seeded Rng. A game = newGame() then step(action) until phase "over"; every change is
- * reported as an Event (the game record).
+ * Duel Masters rules engine.
+ *   Phase 1: vanilla rules. Phase 2: keyword abilities (abilities.ts).
+ *   Phase 3: spells and triggered abilities, resolved by the effect interpreter below (effects/types.ts).
+ * Pure: no I/O, no clock, randomness only from the seeded Rng. A game = new Game() then
+ * step(action) until phase "over"; every change is reported as an Event (the game record).
  *
- * Turn: untap → draw → charge (optional) → main (summon) → attack → end.
- * Attack: declare → (defender may block) → battle, or break shields → (defender may use S・トリガー).
+ * Turn: untap → 「ターンのはじめ」 → draw → charge → main (summon / cast) → attack → 「ターンの終わり」 → end.
+ * Attack: declare → 「攻撃する時」 → (defender may block → 「ブロックした時」) → battle, or break shields
+ *         → (defender may use S・トリガー).
+ *
+ * How effects fit in: anything that moves a card goes through one function that also collects the
+ * abilities it triggers into `state.queue`. Player actions push a "continuation" (what normally
+ * happens next) and call pump(), which first resolves the queued abilities (asking players through
+ * `state.prompt` when a choice is needed, phase "effect") and then runs the continuation.
+ * Internal helpers only push; only the constructor and step() call pump().
  */
-import { battlePower, breaks, has } from "./abilities.js";
-import { attackTargets, blockersFor, planPayment, validPayment, type Action } from "./actions.js";
+import { breaks, has } from "./abilities.js";
+import { attackTargets, blockersFor, currentPower, planPayment, validPayment, type Action } from "./actions.js";
 import type { SimCard } from "./cards.js";
 import { DEFAULT_CONFIG, type SimConfig } from "./config.js";
+import { candidates } from "./effects/select.js";
+import type { Step, Trigger, Until } from "./effects/types.js";
 import { Rng } from "./rng.js";
-import { cardOf, other, type EndReason, type GameState, type Instance, type PlayerId, type PlayerState } from "./state.js";
+import {
+  cardOf,
+  other,
+  type Continuation,
+  type EndReason,
+  type ExecFrame,
+  type GameState,
+  type Instance,
+  type PendingAbility,
+  type PlayerId,
+  type PlayerState,
+} from "./state.js";
+
+export type MoveTo = "hand" | "mana" | "graveyard" | "deckBottom" | "shield" | "battle";
 
 export type Event =
   | { t: "start"; first: PlayerId }
@@ -19,11 +43,17 @@ export type Event =
   | { t: "draw"; player: PlayerId; iid: number }
   | { t: "charge"; player: PlayerId; iid: number; tapped: boolean }
   | { t: "summon"; player: PlayerId; iid: number; mana: number[] }
+  | { t: "cast"; player: PlayerId; iid: number; mana: number[]; free: boolean }
   | { t: "attack"; player: PlayerId; attacker: number; target: "player" | number }
   | { t: "block"; player: PlayerId; blocker: number; attacker: number }
   | { t: "battle"; attacker: number; defender: number; attackerPower: number; defenderPower: number; destroyed: number[]; slain: number[] }
   | { t: "break"; player: PlayerId; iid: number; index: number; shieldsLeft: number }
   | { t: "trigger"; player: PlayerId; iid: number }
+  | { t: "ability"; player: PlayerId; source: number; spell: boolean; skipped?: boolean }
+  | { t: "move"; iid: number; to: MoveTo; reason: "destroy" | "effect" }
+  | { t: "tap"; iid: number; tapped: boolean }
+  | { t: "discard"; player: PlayerId; iid: number; random: boolean }
+  | { t: "modifier"; iid: number; kind: "power" | "cannotAttack" | "cannotBlock"; plus?: number }
   | { t: "pass"; player: PlayerId; phase: "charge" | "main" | "attack" }
   | { t: "end"; winner: PlayerId | null; reason: EndReason };
 
@@ -37,7 +67,9 @@ export interface NewGameOptions {
   first?: PlayerId;
 }
 
-const emptyPlayer = (): PlayerState => ({ deck: [], hand: [], mana: [], battle: [], shields: [], graveyard: [], chargesThisTurn: 0 });
+const emptyPlayer = (): PlayerState => ({ deck: [], hand: [], mana: [], battle: [], shields: [], graveyard: [], resolving: [], chargesThisTurn: 0 });
+
+type Where = { player: PlayerId; zone: "deck" | "hand" | "mana" | "battle" | "shields" | "graveyard" | "resolving" };
 
 export class Game {
   readonly state: GameState;
@@ -70,6 +102,13 @@ export class Game {
       pendingAttack: null,
       pendingBreak: null,
       pendingTriggers: [],
+      queue: [],
+      exec: null,
+      prompt: null,
+      continuations: [],
+      modifiers: [],
+      chain: 0,
+      nextAbilityId: 1,
       winner: null,
       endReason: null,
     };
@@ -80,6 +119,7 @@ export class Game {
     }
     this.emit({ t: "start", first });
     this.beginTurn(first);
+    this.pump();
   }
 
   get over() {
@@ -92,15 +132,94 @@ export class Game {
 
   private finish(winner: PlayerId | null, reason: EndReason) {
     if (this.over) return;
-    this.state.phase = "over";
-    this.state.winner = winner;
-    this.state.endReason = reason;
+    const s = this.state;
+    s.phase = "over";
+    s.winner = winner;
+    s.endReason = reason;
+    s.prompt = null;
     this.emit({ t: "end", winner, reason });
   }
 
   /** Deck-out: a player whose deck is empty loses (checked after anything that shrinks a deck). */
   private checkDeckOut(p: PlayerId) {
     if (this.state.config.deckOutLoses && this.state.players[p].deck.length === 0) this.finish(other(p), "deckOut");
+  }
+
+  // ---------------------------------------------------------------- zones
+
+  private locate(iid: number): Where | null {
+    for (const p of [0, 1] as PlayerId[]) {
+      const pl = this.state.players[p];
+      if (pl.battle.some((c) => c.iid === iid)) return { player: p, zone: "battle" };
+      if (pl.mana.some((m) => m.iid === iid)) return { player: p, zone: "mana" };
+      for (const zone of ["hand", "shields", "graveyard", "deck", "resolving"] as const) if (pl[zone].includes(iid)) return { player: p, zone };
+    }
+    return null;
+  }
+
+  private removeFrom(w: Where, iid: number) {
+    const pl = this.state.players[w.player];
+    if (w.zone === "battle") {
+      pl.battle = pl.battle.filter((c) => c.iid !== iid);
+      this.state.modifiers = this.state.modifiers.filter((m) => m.iid !== iid); // leaving the battle zone ends its modifiers
+    } else if (w.zone === "mana") pl.mana = pl.mana.filter((m) => m.iid !== iid);
+    else pl[w.zone] = pl[w.zone].filter((x) => x !== iid);
+  }
+
+  private manaEntersTapped(card: SimCard) {
+    return (this.state.config.multicolorManaTapped && card.civs.length > 1) || has(card, "manaTapped");
+  }
+
+  /** Put a creature into the battle zone (summon, S・トリガー, effects) and collect its 「出た時」 abilities. */
+  private enter(owner: PlayerId, iid: number) {
+    const s = this.state;
+    // ジャストダイバー: protected until the start of its owner's next turn
+    const protectedUntilTurn = has(cardOf(s, iid), "justDiver") ? s.turn + (s.active === owner ? 2 : 1) : undefined;
+    s.players[owner].battle.push({ iid, tapped: false, enteredTurn: s.turn, ...(protectedUntilTurn ? { protectedUntilTurn } : {}) });
+    this.queueTriggers(iid, "enter");
+  }
+
+  /**
+   * Move a card to a zone of its owner. Every effect-driven move goes through here.
+   * Returns false when the card is not where it can be moved from (e.g. already gone).
+   */
+  private move(iid: number, to: MoveTo, reason: "destroy" | "effect" = "effect"): boolean {
+    const s = this.state;
+    const w = this.locate(iid);
+    if (!w) return false;
+    const owner = s.instances[iid]!.owner;
+    const card = cardOf(s, iid);
+    if (to === "battle" && card.type !== "creature") return false;
+    this.removeFrom(w, iid);
+    const pl = s.players[owner];
+    switch (to) {
+      case "hand":
+        pl.hand.push(iid);
+        break;
+      case "mana":
+        pl.mana.push({ iid, tapped: this.manaEntersTapped(card) });
+        break;
+      case "graveyard":
+        pl.graveyard.push(iid);
+        break;
+      case "deckBottom":
+        pl.deck.push(iid);
+        break;
+      case "shield":
+        pl.shields.push(iid);
+        break;
+      case "battle":
+        this.enter(owner, iid);
+        break;
+    }
+    if (w.zone !== "resolving") this.emit({ t: "move", iid, to, reason });
+    if (reason === "destroy" && w.zone === "battle") this.queueTriggers(iid, "destroyed");
+    if (w.zone === "deck") this.checkDeckOut(w.player);
+    return true;
+  }
+
+  private destroy(iid: number) {
+    if (this.locate(iid)?.zone === "battle") this.move(iid, "graveyard", "destroy");
   }
 
   private draw(p: PlayerId) {
@@ -112,6 +231,255 @@ export class Game {
     this.checkDeckOut(p);
   }
 
+  /** Battle: compare battle powers; lower is destroyed, equal destroys both; then スレイヤー. */
+  private battle(attacker: number, defender: number, attacking: boolean) {
+    const s = this.state;
+    const a = cardOf(s, attacker);
+    const d = cardOf(s, defender);
+    const ap = currentPower(s, attacker, attacking);
+    const dp = currentPower(s, defender, false);
+    const destroyed = ap > dp ? [defender] : ap < dp ? [attacker] : [attacker, defender];
+    // スレイヤー: after the battle, destroy the creature it battled (win or lose)
+    const slain: number[] = [];
+    if (has(a, "slayer") && !destroyed.includes(defender)) slain.push(defender);
+    if (has(d, "slayer") && !destroyed.includes(attacker)) slain.push(attacker);
+    this.emit({ t: "battle", attacker, defender, attackerPower: ap, defenderPower: dp, destroyed, slain });
+    for (const iid of [...destroyed, ...slain]) this.destroy(iid);
+  }
+
+  // ---------------------------------------------------------------- abilities
+
+  private queueTriggers(iid: number, when: Trigger) {
+    const s = this.state;
+    for (const a of cardOf(s, iid).abilities)
+      if (a.kind === "triggered" && a.when === when)
+        s.queue.push({ id: s.nextAbilityId++, controller: s.instances[iid]!.owner, source: iid, spell: false, optional: a.optional, effect: a.effect });
+  }
+
+  private queueSpell(controller: PlayerId, iid: number) {
+    const s = this.state;
+    const a = cardOf(s, iid).abilities.find((x) => x.kind === "spell");
+    s.queue.push({ id: s.nextAbilityId++, controller, source: iid, spell: true, optional: false, effect: a && a.kind === "spell" ? a.effect : [] });
+  }
+
+  /** Resolve queued abilities and run continuations until a player has to decide something. */
+  private pump() {
+    const s = this.state;
+    while (!this.over) {
+      if (s.prompt) {
+        s.phase = "effect";
+        s.decider = s.prompt.player;
+        return;
+      }
+      if (s.exec) {
+        this.runExec();
+        continue;
+      }
+      if (s.queue.length > 0) {
+        this.startNext();
+        continue;
+      }
+      const c = s.continuations.pop();
+      if (!c) return;
+      this.runContinuation(c);
+    }
+  }
+
+  /** Next ability: the turn player's first (config), each player choosing the order of their own. */
+  private startNext() {
+    const s = this.state;
+    const firstP = s.config.turnPlayerFirst ? s.active : other(s.active);
+    const mine = s.queue.filter((a) => a.controller === firstP);
+    const group = mine.length > 0 ? mine : s.queue;
+    if (group.length > 1) {
+      s.prompt = { type: "order", player: group[0]!.controller, options: group.map((a) => a.id) };
+      return;
+    }
+    this.startAbility(group[0]!);
+  }
+
+  private startAbility(a: PendingAbility) {
+    const s = this.state;
+    s.queue = s.queue.filter((x) => x.id !== a.id);
+    s.chain += 1;
+    if (s.chain > s.config.maxChainedAbilities) return this.finish(null, "loopLimit");
+    s.exec = {
+      ability: a,
+      steps: Array.isArray(a.effect) ? [...a.effect] : null,
+      modes: [],
+      pc: 0,
+      vars: {},
+      answered: false,
+      started: !a.optional,
+    };
+    if (!a.optional) this.emit({ t: "ability", player: a.controller, source: a.source, spell: a.spell });
+  }
+
+  private endExec(skipped = false) {
+    const s = this.state;
+    const f = s.exec!;
+    s.exec = null;
+    if (skipped) this.emit({ t: "ability", player: f.ability.controller, source: f.ability.source, spell: f.ability.spell, skipped: true });
+    if (f.ability.spell) this.move(f.ability.source, "graveyard"); // a cast spell is put into the graveyard after resolving
+  }
+
+  private runExec() {
+    const s = this.state;
+    const f = s.exec!;
+    const ctl = f.ability.controller;
+    if (!f.started) {
+      s.prompt = { type: "optional", player: ctl, what: "ability" };
+      return;
+    }
+    if (f.steps === null) {
+      const e = f.ability.effect as Exclude<typeof f.ability.effect, Step[]>;
+      const want = Math.min(e.chooseModes, e.repeat ? e.chooseModes : e.modes.length);
+      if (f.modes.length < want) {
+        s.prompt = { type: "mode", player: ctl, options: e.modes.length, left: want - f.modes.length, repeat: !!e.repeat };
+        return;
+      }
+      f.steps = f.modes.flatMap((i) => e.modes[i]!);
+    }
+    while (f.pc < f.steps.length && !this.over) {
+      const st = f.steps[f.pc]!;
+      if (st.optional && !f.answered) {
+        s.prompt = { type: "optional", player: ctl, what: st.op };
+        return;
+      }
+      const r = this.execStep(f, st);
+      if (r === "wait") return;
+      if (r === "again") continue;
+      f.pc += 1;
+      f.answered = false;
+    }
+    if (!this.over) this.endExec();
+  }
+
+  private refs(f: ExecFrame, ref: string): number[] {
+    if (ref === "self") return [f.ability.source];
+    return f.vars[ref] ?? [];
+  }
+
+  private expiry(controller: PlayerId, until: Until) {
+    const s = this.state;
+    return until === "endOfTurn" ? { turn: s.turn, at: "end" as const } : { turn: s.turn + (s.active === controller ? 2 : 1), at: "start" as const };
+  }
+
+  /** Execute one step. "wait": a player must decide; "again": the step list changed, run the same index. */
+  private execStep(f: ExecFrame, st: Step): "done" | "wait" | "again" {
+    const s = this.state;
+    const ctl = f.ability.controller;
+    const src = f.ability.source;
+    switch (st.op) {
+      case "select": {
+        const chooser = st.chooser === "opponent" ? other(ctl) : ctl;
+        const cands = candidates(s, st.from, ctl, chooser, src);
+        const n = st.count === "all" ? cands.length : Math.min(st.count, cands.length);
+        if (st.random) {
+          const pool = [...cands];
+          f.vars[st.as] = Array.from({ length: n }, () => pool.splice(this.rng.int(pool.length), 1)[0]!);
+          return "done";
+        }
+        if (st.count === "all" || (!st.upTo && cands.length <= n)) {
+          f.vars[st.as] = cands.slice(0, n);
+          return "done";
+        }
+        s.prompt = { type: "pick", player: chooser, as: st.as, candidates: cands, picked: [], min: st.upTo ? 0 : n, max: n };
+        return "wait";
+      }
+      case "destroy":
+        for (const iid of this.refs(f, st.target)) this.destroy(iid);
+        return "done";
+      case "toHand":
+      case "toMana":
+      case "toGraveyard":
+      case "toDeckBottom":
+      case "toShield": {
+        const to = ({ toHand: "hand", toMana: "mana", toGraveyard: "graveyard", toDeckBottom: "deckBottom", toShield: "shield" } as const)[st.op];
+        for (const iid of this.refs(f, st.target)) this.move(iid, to);
+        return "done";
+      }
+      case "tap":
+      case "untap":
+        for (const iid of this.refs(f, st.target)) {
+          const w = this.locate(iid);
+          const slot =
+            w?.zone === "battle"
+              ? s.players[w.player].battle.find((c) => c.iid === iid)
+              : w?.zone === "mana"
+                ? s.players[w.player].mana.find((m) => m.iid === iid)
+                : null;
+          if (!slot) continue;
+          slot.tapped = st.op === "tap";
+          this.emit({ t: "tap", iid, tapped: slot.tapped });
+        }
+        return "done";
+      case "draw":
+        for (let i = 0; i < st.n && !this.over; i++) this.draw(ctl);
+        return "done";
+      case "mill":
+      case "manaFromDeck":
+      case "shieldFromDeck": {
+        const to = ({ mill: "graveyard", manaFromDeck: "mana", shieldFromDeck: "shield" } as const)[st.op];
+        for (let i = 0; i < st.n && !this.over; i++) {
+          const top = s.players[ctl].deck[0];
+          if (top === undefined) break;
+          this.move(top, to);
+        }
+        return "done";
+      }
+      case "discard": {
+        const p = st.player === "opponent" ? other(ctl) : ctl;
+        if (st.random) {
+          for (let i = 0; i < st.n && s.players[p].hand.length > 0; i++) {
+            const hand = s.players[p].hand;
+            const iid = hand[this.rng.int(hand.length)]!;
+            this.move(iid, "graveyard");
+            this.emit({ t: "discard", player: p, iid, random: true });
+          }
+          return "done";
+        }
+        // the discarding player chooses: expand into select + toGraveyard
+        const as = `__discard${f.pc}`;
+        f.steps!.splice(
+          f.pc,
+          1,
+          { op: "select", as, from: { zone: "hand", owner: st.player }, count: st.n, chooser: st.player === "opponent" ? "opponent" : "self" },
+          { op: "toGraveyard", target: as },
+        );
+        return "again";
+      }
+      case "battle": {
+        const me = this.locate(src);
+        const target = this.refs(f, st.target)[0];
+        if (me?.zone !== "battle" || target === undefined || this.locate(target)?.zone !== "battle") return "done";
+        this.battle(src, target, false);
+        return "done";
+      }
+      case "power":
+        for (const iid of this.refs(f, st.target)) {
+          if (this.locate(iid)?.zone !== "battle") continue;
+          s.modifiers.push({ iid, kind: "power", plus: st.plus, expires: this.expiry(ctl, st.until) });
+          this.emit({ t: "modifier", iid, kind: "power", plus: st.plus });
+        }
+        return "done";
+      case "cannotAttack":
+        for (const iid of this.refs(f, st.target)) {
+          if (this.locate(iid)?.zone !== "battle") continue;
+          const expires = this.expiry(ctl, st.until);
+          s.modifiers.push({ iid, kind: "cannotAttack", expires });
+          this.emit({ t: "modifier", iid, kind: "cannotAttack" });
+          if (st.alsoBlock) {
+            s.modifiers.push({ iid, kind: "cannotBlock", expires });
+            this.emit({ t: "modifier", iid, kind: "cannotBlock" });
+          }
+        }
+        return "done";
+    }
+  }
+
+  // ---------------------------------------------------------------- turn flow
+
   private beginTurn(p: PlayerId) {
     const s = this.state;
     s.turn += 1;
@@ -122,49 +490,15 @@ export class Game {
     s.pendingAttack = null;
     s.pendingBreak = null;
     s.pendingTriggers = [];
+    // 「次の自分のターンのはじめまで」 ends now
+    s.modifiers = s.modifiers.filter((m) => !(m.expires.at === "start" && m.expires.turn <= s.turn));
     const pl = s.players[p];
     pl.chargesThisTurn = 0;
     this.emit({ t: "turn", turn: s.turn, player: p });
     for (const m of pl.mana) m.tapped = false;
     for (const c of pl.battle) c.tapped = false;
-    const skipDraw = s.config.firstPlayerSkipsFirstDraw && s.turn === 1;
-    if (!skipDraw) this.draw(p);
-    if (!this.over && pl.hand.length === 0) s.phase = "main"; // nothing to charge
-  }
-
-  private destroy(iid: number) {
-    const owner = this.state.instances[iid]!.owner;
-    const pl = this.state.players[owner];
-    const i = pl.battle.findIndex((c) => c.iid === iid);
-    if (i >= 0) {
-      pl.battle.splice(i, 1);
-      pl.graveyard.push(iid);
-    }
-  }
-
-  /** Put a creature into the battle zone (summon or S・トリガー). */
-  private enter(owner: PlayerId, iid: number) {
-    const s = this.state;
-    // ジャストダイバー: protected until the start of its owner's next turn
-    const protectedUntilTurn = has(cardOf(s, iid), "justDiver") ? s.turn + (s.active === owner ? 2 : 1) : undefined;
-    s.players[owner].battle.push({ iid, tapped: false, enteredTurn: s.turn, ...(protectedUntilTurn ? { protectedUntilTurn } : {}) });
-  }
-
-  /** Battle: compare battle powers; lower is destroyed, equal destroys both; then スレイヤー. */
-  private battle(attacker: number, defender: number) {
-    const s = this.state;
-    const a = cardOf(s, attacker);
-    const d = cardOf(s, defender);
-    const ap = battlePower(a, true);
-    const dp = battlePower(d, false);
-    const destroyed = ap > dp ? [defender] : ap < dp ? [attacker] : [attacker, defender];
-    for (const iid of destroyed) this.destroy(iid);
-    // スレイヤー: after the battle, destroy the creature it battled (win or lose)
-    const slain: number[] = [];
-    if (has(a, "slayer") && !destroyed.includes(defender)) slain.push(defender);
-    if (has(d, "slayer") && !destroyed.includes(attacker)) slain.push(attacker);
-    for (const iid of slain) this.destroy(iid);
-    this.emit({ t: "battle", attacker, defender, attackerPower: ap, defenderPower: dp, destroyed, slain });
+    for (const c of pl.battle) this.queueTriggers(c.iid, "turnStart");
+    s.continuations.push({ k: "drawStep" });
   }
 
   private backToAttack() {
@@ -176,18 +510,81 @@ export class Game {
     s.decider = s.active;
   }
 
+  private runContinuation(c: Continuation) {
+    const s = this.state;
+    switch (c.k) {
+      case "phase":
+        if (c.phase === "attack") return this.backToAttack();
+        s.phase = c.phase;
+        s.decider = c.decider;
+        return;
+      case "drawStep": {
+        const skipDraw = s.config.firstPlayerSkipsFirstDraw && s.turn === 1;
+        if (!skipDraw) this.draw(s.active);
+        if (this.over) return;
+        s.phase = s.players[s.active].hand.length === 0 ? "main" : "charge"; // nothing to charge
+        s.decider = s.active;
+        return;
+      }
+      case "afterAttack": {
+        const pa = s.pendingAttack!;
+        const attackerHere = s.players[s.active].battle.some((c) => c.iid === pa.attacker);
+        const targetHere = pa.target === "player" || s.players[other(s.active)].battle.some((c) => c.iid === pa.target);
+        if (!attackerHere || !targetHere) return this.backToAttack(); // removed by an 「攻撃する時」 ability
+        if (blockersFor(s, other(s.active), pa.attacker, pa.target).length > 0) {
+          s.phase = "block";
+          s.decider = other(s.active);
+          return;
+        }
+        return this.resolveAttack(null);
+      }
+      case "blockedBattle": {
+        const pa = s.pendingAttack!;
+        if (this.locate(pa.attacker)?.zone === "battle" && this.locate(c.blocker)?.zone === "battle") this.battle(pa.attacker, c.blocker, true);
+        s.continuations.push({ k: "phase", phase: "attack", decider: s.active });
+        return;
+      }
+      case "triggerStep": {
+        const defender = other(s.active);
+        s.pendingTriggers = s.pendingTriggers.filter((x) => s.players[defender].hand.includes(x));
+        if (s.pendingTriggers.length === 0) return this.backToAttack();
+        s.phase = "trigger";
+        s.decider = defender;
+        return;
+      }
+      case "nextTurn":
+        s.modifiers = s.modifiers.filter((m) => !(m.expires.at === "end" && m.expires.turn <= s.turn)); // 「このターン」 ends
+        return this.beginTurn(other(s.active));
+    }
+  }
+
   /** After the block decision: battle, or (player attacked) win / break shields. */
   private resolveAttack(blocker: number | null) {
     const s = this.state;
     const { attacker, target } = s.pendingAttack!;
     const opp = s.players[other(s.active)];
-    if (blocker !== null) return (this.battle(attacker, blocker), this.backToAttack());
-    if (target !== "player") return (this.battle(attacker, target), this.backToAttack());
+    if (blocker !== null || target !== "player") {
+      this.battle(attacker, blocker ?? (target as number), true);
+      s.continuations.push({ k: "phase", phase: "attack", decider: s.active });
+      return;
+    }
     if (opp.shields.length === 0) return this.finish(s.active, "directAttack");
     s.pendingBreak = { attacker, remaining: breaks(cardOf(s, attacker), opp.shields.length), broken: [] };
     s.phase = "breakShield";
     s.decider = s.active;
   }
+
+  private pay(p: PlayerId, iid: number, mana: number[] | undefined, bad: (m: string) => never): number[] {
+    const s = this.state;
+    const me = s.players[p];
+    const card = cardOf(s, iid);
+    const paid = mana ?? planPayment(s, me.mana, card);
+    if (!paid || !validPayment(s, me.mana, card, paid)) bad(`cannot pay for ${card.name}`);
+    for (const m of me.mana) if (paid!.includes(m.iid)) m.tapped = true;
+    return paid!;
+  }
+
+  // ---------------------------------------------------------------- actions
 
   /** Apply the deciding player's action. Throws IllegalActionError for anything not allowed now. */
   step(a: Action): void {
@@ -199,6 +596,11 @@ export class Game {
     const bad = (msg: string): never => {
       throw new IllegalActionError(`${msg} (phase ${s.phase}, action ${JSON.stringify(a)})`);
     };
+    if (s.phase === "effect") {
+      this.decide(a, bad);
+      return this.pump();
+    }
+    s.chain = 0;
 
     switch (a.type) {
       case "charge": {
@@ -206,8 +608,7 @@ export class Game {
         const i = me.hand.indexOf(a.iid);
         if (i < 0) bad("card not in hand");
         me.hand.splice(i, 1);
-        const card = cardOf(s, a.iid);
-        const tapped = (s.config.multicolorManaTapped && card.civs.length > 1) || has(card, "manaTapped");
+        const tapped = this.manaEntersTapped(cardOf(s, a.iid));
         me.mana.push({ iid: a.iid, tapped });
         me.chargesThisTurn += 1;
         this.emit({ t: "charge", player: p, iid: a.iid, tapped });
@@ -219,18 +620,24 @@ export class Game {
         this.emit({ t: "pass", player: p, phase: "charge" });
         s.phase = "main";
         return;
-      case "summon": {
+      case "summon":
+      case "cast": {
         if (s.phase !== "main") bad("not in main phase");
-        const i = me.hand.indexOf(a.iid);
-        if (i < 0) bad("card not in hand");
+        if (!me.hand.includes(a.iid)) bad("card not in hand");
         const card = cardOf(s, a.iid);
-        const mana = a.mana ?? planPayment(s, me.mana, card);
-        if (!mana || !validPayment(s, me.mana, card, mana)) bad(`cannot pay for ${card.name}`);
-        for (const m of me.mana) if (mana!.includes(m.iid)) m.tapped = true;
-        me.hand.splice(i, 1);
-        this.enter(p, a.iid);
-        this.emit({ t: "summon", player: p, iid: a.iid, mana: mana! });
-        return;
+        if ((a.type === "cast") !== (card.type === "spell")) bad(a.type === "cast" ? "not a spell" : "not a creature");
+        const mana = this.pay(p, a.iid, a.mana, bad);
+        me.hand = me.hand.filter((x) => x !== a.iid);
+        if (a.type === "summon") {
+          this.enter(p, a.iid);
+          this.emit({ t: "summon", player: p, iid: a.iid, mana });
+        } else {
+          me.resolving.push(a.iid);
+          this.emit({ t: "cast", player: p, iid: a.iid, mana, free: false });
+          this.queueSpell(p, a.iid);
+        }
+        s.continuations.push({ k: "phase", phase: "main", decider: p });
+        return this.pump();
       }
       case "endMain":
         if (s.phase !== "main") bad("not in main phase");
@@ -244,12 +651,9 @@ export class Game {
         atk!.tapped = true;
         this.emit({ t: "attack", player: p, attacker: a.attacker, target: a.target });
         s.pendingAttack = { attacker: a.attacker, target: a.target };
-        if (blockersFor(s, other(p), a.attacker, a.target).length > 0) {
-          s.phase = "block";
-          s.decider = other(p);
-          return;
-        }
-        return this.resolveAttack(null);
+        this.queueTriggers(a.attacker, "attack");
+        s.continuations.push({ k: "afterAttack" });
+        return this.pump();
       }
       case "block": {
         if (s.phase !== "block") bad("not in block step");
@@ -257,15 +661,20 @@ export class Game {
         if (!blockersFor(s, s.decider, pa.attacker, pa.target).includes(a.blocker)) bad("that creature cannot block");
         opp.battle.find((c) => c.iid === a.blocker)!.tapped = true;
         this.emit({ t: "block", player: s.decider, blocker: a.blocker, attacker: pa.attacker });
-        return this.resolveAttack(a.blocker);
+        this.queueTriggers(a.blocker, "block");
+        s.continuations.push({ k: "blockedBattle", blocker: a.blocker });
+        return this.pump();
       }
       case "noBlock":
         if (s.phase !== "block") bad("not in block step");
-        return this.resolveAttack(null);
+        this.resolveAttack(null);
+        return this.pump();
       case "endAttack":
         if (s.phase !== "attack") bad("not in attack phase");
         this.emit({ t: "pass", player: p, phase: "attack" });
-        return this.beginTurn(other(p));
+        for (const c of me.battle) this.queueTriggers(c.iid, "turnEnd");
+        s.continuations.push({ k: "nextTurn" });
+        return this.pump();
       case "breakShield": {
         if (s.phase !== "breakShield" || !s.pendingBreak) bad("no shield to break");
         if (!Number.isInteger(a.index) || a.index < 0 || a.index >= opp.shields.length) bad("no such shield");
@@ -287,18 +696,88 @@ export class Game {
       }
       case "useTrigger": {
         if (s.phase !== "trigger" || !s.pendingTriggers.includes(a.iid)) bad("not a usable S・トリガー");
-        const i = opp.hand.indexOf(a.iid);
-        if (i < 0) bad("card not in hand");
-        opp.hand.splice(i, 1);
-        this.enter(other(p), a.iid);
+        if (!opp.hand.includes(a.iid)) bad("card not in hand");
+        opp.hand = opp.hand.filter((x) => x !== a.iid);
         s.pendingTriggers = s.pendingTriggers.filter((x) => x !== a.iid);
         this.emit({ t: "trigger", player: other(p), iid: a.iid });
-        if (s.pendingTriggers.length === 0) this.backToAttack();
-        return;
+        if (cardOf(s, a.iid).type === "spell") {
+          // S・トリガー spell: cast for free
+          opp.resolving.push(a.iid);
+          this.emit({ t: "cast", player: other(p), iid: a.iid, mana: [], free: true });
+          this.queueSpell(other(p), a.iid);
+        } else this.enter(other(p), a.iid);
+        s.continuations.push({ k: "triggerStep" });
+        return this.pump();
       }
       case "doneTriggers":
         if (s.phase !== "trigger") bad("no S・トリガー to resolve");
         return this.backToAttack();
+      default:
+        bad("not an action for this phase");
     }
+  }
+
+  /** Answers to effect prompts (phase "effect"). */
+  private decide(a: Action, bad: (m: string) => never) {
+    const s = this.state;
+    const pr = s.prompt;
+    if (!pr) return bad("nothing to decide");
+    const f = s.exec;
+    switch (a.type) {
+      case "resolve": {
+        if (pr.type !== "order" || !pr.options.includes(a.id)) bad("cannot resolve that ability now");
+        s.prompt = null;
+        this.startAbility(s.queue.find((x) => x.id === a.id)!);
+        return;
+      }
+      case "yes":
+      case "no": {
+        if (pr.type !== "optional" || !f) bad("no yes/no question now");
+        s.prompt = null;
+        if (!f!.started) {
+          if (a.type === "yes") {
+            f!.started = true;
+            this.emit({ t: "ability", player: f!.ability.controller, source: f!.ability.source, spell: f!.ability.spell });
+          } else this.endExec(true);
+          return;
+        }
+        if (a.type === "yes") f!.answered = true;
+        else {
+          f!.pc += 1;
+          f!.answered = false;
+        }
+        return;
+      }
+      case "mode": {
+        if (pr.type !== "mode" || !f) bad("no mode to choose now");
+        if (!Number.isInteger(a.index) || a.index < 0 || a.index >= pr.options || (!pr.repeat && f!.modes.includes(a.index))) bad("no such mode");
+        f!.modes.push(a.index);
+        s.prompt = null;
+        return;
+      }
+      case "pick": {
+        if (pr.type !== "pick" || !pr.candidates.includes(a.iid) || pr.picked.includes(a.iid) || pr.picked.length >= pr.max) bad("cannot pick that");
+        pr.picked.push(a.iid);
+        if (pr.picked.length >= pr.max) this.finishPick(); // nothing more to pick
+        return;
+      }
+      case "donePicking": {
+        if (pr.type !== "pick" || (pr.picked.length < pr.min && pr.picked.length < pr.candidates.length)) bad("must pick more");
+        this.finishPick();
+        return;
+      }
+      default:
+        bad("resolving effects: answer the question first");
+    }
+  }
+
+  private finishPick() {
+    const s = this.state;
+    const pr = s.prompt as Extract<NonNullable<typeof s.prompt>, { type: "pick" }>;
+    const f = s.exec!;
+    f.vars[pr.as] = [...pr.picked];
+    s.prompt = null;
+    f.pc += 1;
+    f.answered = false;
   }
 }

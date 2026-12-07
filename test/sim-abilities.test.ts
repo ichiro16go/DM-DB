@@ -50,6 +50,7 @@ function scene(mine: { c: SimCard; sick?: boolean }[], theirs: { c: SimCard; tap
   g.step({ type: "endMain" });
   return { g, s, m, t };
 }
+const lastBattle = (g: Game) => g.events.filter((e) => e.t === "battle").at(-1);
 const targetsOf = (as: Action[], attacker: number) => as.flatMap((a) => (a.type === "attack" && a.attacker === attacker ? [a.target] : []));
 
 describe("ability text → abilities", () => {
@@ -153,25 +154,25 @@ describe("keyword abilities in the engine", () => {
     const pa = card(2000, [{ kind: "powerAttacker", plus: 2000 }]);
     const a = scene([{ c: pa }], [{ c: card(3000), tapped: true }]);
     a.g.step({ type: "attack", attacker: a.m[0]!, target: a.t[0]! });
-    expect(a.g.events.at(-1)).toMatchObject({ t: "battle", attackerPower: 4000, defenderPower: 3000, destroyed: [a.t[0]] });
+    expect(lastBattle(a.g)).toMatchObject({ t: "battle", attackerPower: 4000, defenderPower: 3000, destroyed: [a.t[0]] });
 
     // the same card blocking does not get the bonus
     const b = scene([{ c: card(3000) }], [{ c: { ...pa, abilities: [...pa.abilities, { kind: "blocker" }] } }]);
     b.g.step({ type: "attack", attacker: b.m[0]!, target: "player" });
     b.g.step({ type: "block", blocker: b.t[0]! });
-    expect(b.g.events.at(-1)).toMatchObject({ t: "battle", attackerPower: 3000, defenderPower: 2000 });
+    expect(lastBattle(b.g)).toMatchObject({ t: "battle", attackerPower: 3000, defenderPower: 2000 });
 
     const bp = card(2000, [{ kind: "battlePower", plus: 4000 }, { kind: "blocker" }]);
     const c = scene([{ c: card(5000) }], [{ c: bp }]);
     c.g.step({ type: "attack", attacker: c.m[0]!, target: "player" });
     c.g.step({ type: "block", blocker: c.t[0]! });
-    expect(c.g.events.at(-1)).toMatchObject({ t: "battle", defenderPower: 6000, destroyed: [c.m[0]] });
+    expect(lastBattle(c.g)).toMatchObject({ t: "battle", defenderPower: 6000, destroyed: [c.m[0]] });
   });
 
   it("スレイヤー destroys the creature it battled, even when it loses", () => {
     const { g, s, m, t } = scene([{ c: card(1000, [{ kind: "slayer" }]) }], [{ c: card(9000), tapped: true }]);
     g.step({ type: "attack", attacker: m[0]!, target: t[0]! });
-    expect(g.events.at(-1)).toMatchObject({ t: "battle", destroyed: [m[0]], slain: [t[0]] });
+    expect(lastBattle(g)).toMatchObject({ t: "battle", destroyed: [m[0]], slain: [t[0]] });
     expect(s.players[0].battle).toHaveLength(0);
     expect(s.players[1].battle).toHaveLength(0);
   });

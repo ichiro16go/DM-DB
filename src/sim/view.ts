@@ -35,10 +35,67 @@ export interface PlayerView {
   attack: { attacker: SeenCreature; target: "player" | SeenCreature } | null;
   /** S・トリガー cards in my hand that I may use now */
   triggers: SeenCard[];
+  /** the question I must answer while effects resolve (phase "effect") */
+  prompt: PromptView | null;
   hand: SeenCard[];
   self: SidePublic;
   opponent: SidePublic;
   chargesLeft: number;
+}
+
+/** A card offered in a pick prompt. `card` is null when it is hidden from me (opponent's hand, shields, decks). */
+export interface PickCandidate {
+  iid: number;
+  owner: PlayerId;
+  zone: "battle" | "hand" | "mana" | "graveyard" | "shield" | "deck";
+  card: SimCard | null;
+}
+
+export type PromptView =
+  | { type: "order"; abilities: { id: number; source: SeenCard }[] }
+  | { type: "optional"; source: SeenCard; what: string }
+  | { type: "mode"; source: SeenCard; options: number; left: number }
+  | { type: "pick"; source: SeenCard; as: string; candidates: PickCandidate[]; picked: number[]; min: number; max: number };
+
+function promptView(s: GameState, me: PlayerId): PromptView | null {
+  const pr = s.prompt;
+  if (!pr || pr.player !== me) return null;
+  const seen = (iid: number): SeenCard => ({ iid, card: cardOf(s, iid) });
+  const src = s.exec ? seen(s.exec.ability.source) : null;
+  switch (pr.type) {
+    case "order":
+      return { type: "order", abilities: pr.options.map((id) => ({ id, source: seen(s.queue.find((a) => a.id === id)!.source) })) };
+    case "optional":
+      return { type: "optional", source: src!, what: pr.what };
+    case "mode":
+      return { type: "mode", source: src!, options: pr.options, left: pr.left };
+    case "pick":
+      return {
+        type: "pick",
+        source: src!,
+        as: pr.as,
+        picked: [...pr.picked],
+        min: pr.min,
+        max: pr.max,
+        candidates: pr.candidates.map((iid) => {
+          const owner = s.instances[iid]!.owner;
+          const pl = s.players[owner];
+          const zone = pl.battle.some((c) => c.iid === iid)
+            ? "battle"
+            : pl.mana.some((m) => m.iid === iid)
+              ? "mana"
+              : pl.hand.includes(iid)
+                ? "hand"
+                : pl.graveyard.includes(iid)
+                  ? "graveyard"
+                  : pl.shields.includes(iid)
+                    ? "shield"
+                    : "deck";
+          const hidden = zone === "shield" || zone === "deck" || (zone === "hand" && owner !== me);
+          return { iid, owner, zone, card: hidden ? null : cardOf(s, iid) };
+        }),
+      };
+  }
 }
 
 export function observe(s: GameState, me: PlayerId): PlayerView {
@@ -67,6 +124,7 @@ export function observe(s: GameState, me: PlayerId): PlayerView {
     me,
     attack: pa && attacker ? { attacker, target: pa.target === "player" ? "player" : (target ?? "player") } : null,
     triggers: s.decider === me ? s.pendingTriggers.map((iid) => ({ iid, card: cardOf(s, iid) })) : [],
+    prompt: promptView(s, me),
     turn: s.turn,
     myTurn: s.active === me,
     phase: s.phase,

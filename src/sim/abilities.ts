@@ -5,6 +5,8 @@
  * A card is playable only if EVERY ability line matches this table; unknown lines are reported,
  * never silently ignored. Phase 3 (effects) extends the same table.
  */
+import type { Effect, Trigger } from "./effects/types.js";
+
 export type Ability =
   | { kind: "blocker" }
   | { kind: "guardman" }
@@ -18,7 +20,11 @@ export type Ability =
   | { kind: "shieldTrigger" }
   | { kind: "cannotAttack"; target: "any" | "player" }
   | { kind: "unblockable" }
-  | { kind: "manaTapped" };
+  | { kind: "manaTapped" }
+  /** Phase 3: what a spell does when cast */
+  | { kind: "spell"; effect: Effect }
+  /** Phase 3: an ability that triggers (「出た時」「攻撃する時」…) */
+  | { kind: "triggered"; when: Trigger; optional: boolean; effect: Effect };
 
 export type AbilityKind = Ability["kind"];
 
@@ -35,7 +41,7 @@ export const ABILITY_TABLE: Rule[] = [
   { re: /^スピードアタッカー$/, make: () => ({ kind: "speedAttacker" }) },
   { re: /^マッハファイター$/, make: () => ({ kind: "machFighter" }) },
   { re: /^ジャストダイバー$/, make: () => ({ kind: "justDiver" }) },
-  { re: /^パワーアタッカー\+(\d+)$/, make: (m) => ({ kind: "powerAttacker", plus: Number(m[1]) }) },
+  { re: /^パワーアタッカー ?\+(\d+)$/, make: (m) => ({ kind: "powerAttacker", plus: Number(m[1]) }) },
   { re: /^バトル中、このクリーチャーのパワーを\+(\d+)する。$/, make: (m) => ({ kind: "battlePower", plus: Number(m[1]) }) },
   { re: /^スレイヤー$/, make: () => ({ kind: "slayer" }) },
   { re: /^S・トリガー$/, make: () => ({ kind: "shieldTrigger" }) },
@@ -106,6 +112,15 @@ export function battlePower(c: HasAbilities & { power: number }, attacking: bool
 export const cannotAttackAny = (c: HasAbilities) => c.abilities.some((a) => a.kind === "cannotAttack" && a.target === "any");
 export const cannotAttackPlayer = (c: HasAbilities) => c.abilities.some((a) => a.kind === "cannotAttack");
 
+export const TRIGGER_LABEL: Record<Trigger, string> = {
+  enter: "出た時",
+  attack: "攻撃する時",
+  block: "ブロックした時",
+  destroyed: "破壊された時",
+  turnStart: "ターンのはじめ",
+  turnEnd: "ターンの終わり",
+};
+
 /** Short Japanese label for logs: "W・ブレイカー/ブロッカー". */
 export function abilityLabel(a: Ability): string {
   switch (a.kind) {
@@ -135,5 +150,9 @@ export function abilityLabel(a: Ability): string {
       return "ブロックされない";
     case "manaTapped":
       return "タップしてマナへ";
+    case "spell":
+      return "呪文の効果";
+    case "triggered":
+      return `${TRIGGER_LABEL[a.when]}の能力`;
   }
 }

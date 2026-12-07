@@ -48,7 +48,7 @@ export function playGame(opts: {
     const legal = legalActions(game.state);
     if (legal.length === 0) throw new SimError(`no legal action in phase ${game.state.phase}`);
     const action = opts.agents[p].choose(observe(game.state, p), legal, agentRng[p]);
-    if (!legal.some((a) => sameAction(a, action)) && !(action.type === "charge" || action.type === "summon"))
+    if (!legal.some((a) => sameAction(a, action)) && !(action.type === "charge" || action.type === "summon" || action.type === "cast"))
       throw new SimError(`agent ${opts.agents[p].name} chose an illegal action ${JSON.stringify(action)}`);
     game.step(action);
     actions.push({ player: p, action });
@@ -96,7 +96,7 @@ export function summarize(records: GameRecord[]): Summary {
     firstPlayerWins: 0,
     secondPlayerWins: 0,
     avgTurns: 0,
-    reasons: { directAttack: 0, deckOut: 0, turnLimit: 0 },
+    reasons: { directAttack: 0, deckOut: 0, turnLimit: 0, loopLimit: 0 },
   };
   for (const r of records) {
     s.reasons[r.reason] += 1;
