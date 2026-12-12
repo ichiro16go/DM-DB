@@ -51,19 +51,20 @@ async function main() {
   const db = openDb(arg("db") ?? DEFAULT_DB_PATH);
   const engine = new SearchEngine(db);
 
-  // Card pool: creatures legal in オリジナル whose every ability the simulator supports.
+  // Card pool: creatures and spells legal in オリジナル whose every ability the simulator supports.
   const pool: SimCard[] = [];
-  for (let page = 1; ; page++) {
-    const r = engine.search("type=クリーチャー f:original", { pageSize: 500, page, unique: "cards" });
-    for (const c of r.items) {
-      try {
-        pool.push(fromCardItem(c));
-      } catch {
-        // unsupported card (evolution, ability not in the table …)
+  for (const q of ["is:creature f:original", "is:spell f:original"])
+    for (let page = 1; ; page++) {
+      const r = engine.search(q, { pageSize: 500, page, unique: "cards" });
+      for (const c of r.items) {
+        try {
+          pool.push(fromCardItem(c));
+        } catch {
+          // unsupported card (evolution, a sentence the grammar does not read …): see npm run sim:coverage
+        }
       }
+      if (page * 500 >= r.total) break;
     }
-    if (page * 500 >= r.total) break;
-  }
 
   const deckRng = new Rng(seed).fork(99);
   const deckOf = async (spec: string): Promise<SimCard[]> => {

@@ -284,12 +284,12 @@ describe("runner, agents and records", () => {
   it("converts DB cards and refuses unsupported ones", () => {
     const base = { id: 1, name: "X", civs: ["火"], minCost: 3, faces: [{ type: "クリーチャー", power: 3000, abilities: [] as string[] }] };
     expect(fromCardItem(base)).toMatchObject({ id: "1", civs: ["火"], cost: 3, power: 3000 });
-    expect(() => fromCardItem({ ...base, faces: [{ type: "呪文", power: null, abilities: [] }] })).toThrow(UnsupportedCardError);
+    expect(() => fromCardItem({ ...base, faces: [{ type: "進化クリーチャー", power: 5000, abilities: [] }] })).toThrow(UnsupportedCardError);
     expect(fromCardItem({ ...base, faces: [{ type: "クリーチャー", power: 3000, abilities: ["ブロッカー（説明）"] }] }).abilities).toEqual([
       { kind: "blocker" },
     ]);
-    expect(() =>
-      fromCardItem({ ...base, faces: [{ type: "クリーチャー", power: 3000, abilities: ["ブロッカー", "このクリーチャーが出た時、カードを1枚引く。"] }] }),
-    ).toThrow(/未対応の能力を持ちます: このクリーチャーが出た時/);
+    expect(() => fromCardItem({ ...base, faces: [{ type: "クリーチャー", power: 3000, abilities: ["ブロッカー", "ハイパーエナジー"] }] })).toThrow(
+      /未対応の能力を持ちます: ハイパーエナジー/,
+    );
   });
 });

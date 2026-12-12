@@ -24,6 +24,8 @@ export interface Creature {
   enteredTurn: number;
   /** ジャストダイバー: cannot be attacked while the game turn is below this */
   protectedUntilTurn?: number;
+  /** EXライフ: the shield that leaves instead of this creature */
+  exShield?: number;
 }
 
 export interface PlayerState {
@@ -69,7 +71,7 @@ export type Prompt =
 
 /** What to do after the pending abilities are resolved (data only, so the state stays cloneable). */
 export type Continuation =
-  | { k: "phase"; phase: "charge" | "main" | "attack"; decider: PlayerId }
+  | { k: "phase"; phase: "charge" | "main" | "attack" | "breakShield"; decider: PlayerId }
   | { k: "drawStep" }
   | { k: "afterAttack" }
   | { k: "blockedBattle"; blocker: number }
@@ -88,10 +90,10 @@ export type { Until };
 
 /**
  * charge / main / attack / breakShield: the active player decides.
- * block / trigger: the attacked player decides (state.decider).
+ * block / save / trigger: the attacked player decides (state.decider).
  * effect: whoever the current prompt asks (resolving spells and triggered abilities).
  */
-export type Phase = "charge" | "main" | "attack" | "block" | "breakShield" | "trigger" | "effect" | "over";
+export type Phase = "charge" | "main" | "attack" | "block" | "breakShield" | "save" | "trigger" | "effect" | "over";
 export type EndReason = "directAttack" | "deckOut" | "turnLimit" | "loopLimit";
 
 export interface GameState {
@@ -107,7 +109,7 @@ export interface GameState {
   /** the attack being resolved (from declaration until its battle or breaks are done) */
   pendingAttack: { attacker: number; target: "player" | number } | null;
   /** set while the attacking player chooses which shield(s) to break; `broken` = shields broken by this attack so far */
-  pendingBreak: { attacker: number; remaining: number; broken: number[] } | null;
+  pendingBreak: { attacker: number; remaining: number; broken: number[]; saving?: number } | null;
   /** S・トリガー cards (in the defender's hand) that may still be used */
   pendingTriggers: number[];
   /** abilities waiting to resolve, in trigger order */

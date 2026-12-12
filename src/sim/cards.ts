@@ -3,7 +3,8 @@
  * (fromCardItem) connects them, so the engine can also run with made-up cards in tests.
  * Phase 2: creatures whose ability lines are all in the ability table (src/sim/abilities.ts).
  */
-import { parseAbilities, type Ability } from "./abilities.js";
+import type { Ability } from "./abilities.js";
+import { parseCardText } from "./effects/grammar.js";
 
 export type Civ = "光" | "水" | "闇" | "火" | "自然";
 export const CIVS: Civ[] = ["光", "水", "闇", "火", "自然"];
@@ -40,19 +41,20 @@ export class UnsupportedCardError extends Error {}
  */
 export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean } = {}): SimCard {
   const f = c.faces[0];
-  if (!f || c.faces.length !== 1 || !/クリーチャー/.test(f.type) || /進化/.test(f.type))
-    throw new UnsupportedCardError(`《${c.name}》は使えません（通常のクリーチャーのみ）`);
-  const parsed = parseAbilities(f.abilities);
+  const isSpell = !!f && f.type === "呪文";
+  if (!f || c.faces.length !== 1 || (!isSpell && (!/クリーチャー/.test(f.type) || /進化/.test(f.type))))
+    throw new UnsupportedCardError(`《${c.name}》は使えません（通常のクリーチャーと呪文のみ）`);
+  const parsed = parseCardText(f.abilities, isSpell);
   if (parsed.unsupported.length > 0 && !opts.ignoreAbilities)
     throw new UnsupportedCardError(`《${c.name}》は未対応の能力を持ちます: ${parsed.unsupported.join(" / ")}`);
-  if (c.minCost === null || f.power === null) throw new UnsupportedCardError(`《${c.name}》はコストかパワーが不明です`);
+  if (c.minCost === null || (!isSpell && f.power === null)) throw new UnsupportedCardError(`《${c.name}》はコストかパワーが不明です`);
   return {
     id: String(c.id),
     name: c.name,
     civs: c.civs.filter(isCiv),
     cost: c.minCost,
-    power: f.power,
-    type: "creature",
+    power: isSpell ? 0 : f.power!,
+    type: isSpell ? "spell" : "creature",
     abilities: parsed.abilities,
     text: f.abilities,
   };

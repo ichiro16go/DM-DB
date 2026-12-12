@@ -120,7 +120,15 @@ export function recordToText(r: GameRecord): string {
         );
         return;
       case "trigger":
-        out.push(`    S・トリガー ${name(s, e.iid)} を召喚（${who(e.player)}）`);
+        if (e.kind === "gStrike") out.push(`    G・ストライク ${name(s, e.iid)}（${who(e.player)}）`);
+        else if (cardOf(s, e.iid).type === "spell") out.push(`    S・トリガー ${name(s, e.iid)}（${who(e.player)}）`);
+        else out.push(`    S・トリガー ${name(s, e.iid)} を召喚（${who(e.player)}）`);
+        return;
+      case "exLife":
+        out.push(e.added ? `      EXライフ：山札の上から1枚をシールドに` : `      EXライフ：${name(s, e.iid)} のかわりにシールドを墓地へ`);
+        return;
+      case "save":
+        out.push(`    シールド・セイバー ${name(s, e.iid)} を破壊してシールドを守る（${who(e.player)}）`);
         return;
       case "break":
         out.push(`    シールドをブレイク：${name(s, e.iid)} が手札へ（残り${e.shieldsLeft}）`);

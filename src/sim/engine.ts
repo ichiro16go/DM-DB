@@ -16,7 +16,7 @@
  * Internal helpers only push; only the constructor and step() call pump().
  */
 import { breaks, has } from "./abilities.js";
-import { attackTargets, blockersFor, currentPower, planPayment, validPayment, type Action } from "./actions.js";
+import { attackTargets, blockersFor, currentPower, mustStillAttack, planPayment, shieldSavers, validPayment, type Action } from "./actions.js";
 import type { SimCard } from "./cards.js";
 import { DEFAULT_CONFIG, type SimConfig } from "./config.js";
 import { candidates } from "./effects/select.js";
@@ -48,7 +48,9 @@ export type Event =
   | { t: "block"; player: PlayerId; blocker: number; attacker: number }
   | { t: "battle"; attacker: number; defender: number; attackerPower: number; defenderPower: number; destroyed: number[]; slain: number[] }
   | { t: "break"; player: PlayerId; iid: number; index: number; shieldsLeft: number }
-  | { t: "trigger"; player: PlayerId; iid: number }
+  | { t: "trigger"; player: PlayerId; iid: number; kind?: "gStrike" }
+  | { t: "exLife"; iid: number; shield: number; added: boolean } // added: shield made on entering; else it left instead of the creature
+  | { t: "save"; player: PlayerId; iid: number } // シールド・セイバー destroyed instead of a shield
   | { t: "ability"; player: PlayerId; source: number; spell: boolean; skipped?: boolean }
   | { t: "move"; iid: number; to: MoveTo; reason: "destroy" | "effect" }
   | { t: "tap"; iid: number; tapped: boolean }
@@ -58,6 +60,12 @@ export type Event =
   | { t: "end"; winner: PlayerId | null; reason: EndReason };
 
 export class IllegalActionError extends Error {}
+
+/** G・ストライク: 相手のクリーチャーを1体選んでもよい。このターン、そのクリーチャーは攻撃できない。 */
+const G_STRIKE: Step[] = [
+  { op: "select", as: "g", from: { zone: "battle", owner: "opponent" }, count: 1, upTo: true },
+  { op: "cannotAttack", target: "g", until: "endOfTurn" },
+];
 
 export interface NewGameOptions {
   decks: [SimCard[], SimCard[]];
@@ -89,7 +97,9 @@ export class Game {
       }
       this.rng.shuffle(players[p]!.deck);
     });
-    const first: PlayerId = opts.first ?? (this.rng.int(2) as PlayerId);
+    // Always draw this number, even when `first` is given (replays pass it): later random effects must see the same sequence.
+    const coin = this.rng.int(2) as PlayerId;
+    const first: PlayerId = opts.first ?? coin;
     this.state = {
       config,
       instances,
@@ -175,7 +185,18 @@ export class Game {
     const s = this.state;
     // ジャストダイバー: protected until the start of its owner's next turn
     const protectedUntilTurn = has(cardOf(s, iid), "justDiver") ? s.turn + (s.active === owner ? 2 : 1) : undefined;
-    s.players[owner].battle.push({ iid, tapped: false, enteredTurn: s.turn, ...(protectedUntilTurn ? { protectedUntilTurn } : {}) });
+    const creature: GameState["players"][0]["battle"][0] = { iid, tapped: false, enteredTurn: s.turn, ...(protectedUntilTurn ? { protectedUntilTurn } : {}) };
+    s.players[owner].battle.push(creature);
+    // EXライフ: the top card of the deck becomes a shield linked to this creature
+    if (has(cardOf(s, iid), "exLife")) {
+      const top = s.players[owner].deck.shift();
+      if (top !== undefined) {
+        s.players[owner].shields.push(top);
+        creature.exShield = top;
+        this.emit({ t: "exLife", iid, shield: top, added: true });
+        this.checkDeckOut(owner);
+      }
+    }
     this.queueTriggers(iid, "enter");
   }
 
@@ -190,6 +211,20 @@ export class Game {
     const owner = s.instances[iid]!.owner;
     const card = cardOf(s, iid);
     if (to === "battle" && card.type !== "creature") return false;
+    if (w.zone === "battle") {
+      // EXライフ: when it would leave, its shield goes to the graveyard instead
+      const c = s.players[w.player].battle.find((x) => x.iid === iid)!;
+      const shield = c.exShield;
+      if (shield !== undefined) {
+        c.exShield = undefined;
+        if (s.players[w.player].shields.includes(shield)) {
+          s.players[w.player].shields = s.players[w.player].shields.filter((x) => x !== shield);
+          s.players[w.player].graveyard.push(shield);
+          this.emit({ t: "exLife", iid, shield, added: false });
+          return false;
+        }
+      }
+    }
     this.removeFrom(w, iid);
     const pl = s.players[owner];
     switch (to) {
@@ -219,7 +254,10 @@ export class Game {
   }
 
   private destroy(iid: number) {
-    if (this.locate(iid)?.zone === "battle") this.move(iid, "graveyard", "destroy");
+    if (this.locate(iid)?.zone !== "battle") return;
+    // 「破壊される時、墓地に置くかわりに…」
+    const repl = cardOf(this.state, iid).abilities.find((a) => a.kind === "destroyedTo");
+    this.move(iid, repl && repl.kind === "destroyedTo" ? repl.zone : "graveyard", "destroy");
   }
 
   private draw(p: PlayerId) {
@@ -256,10 +294,21 @@ export class Game {
         s.queue.push({ id: s.nextAbilityId++, controller: s.instances[iid]!.owner, source: iid, spell: false, optional: a.optional, effect: a.effect });
   }
 
-  private queueSpell(controller: PlayerId, iid: number) {
+  private queueSpell(controller: PlayerId, iid: number, bonus: Step[] | null = null) {
     const s = this.state;
     const a = cardOf(s, iid).abilities.find((x) => x.kind === "spell");
-    s.queue.push({ id: s.nextAbilityId++, controller, source: iid, spell: true, optional: false, effect: a && a.kind === "spell" ? a.effect : [] });
+    const effect = a && a.kind === "spell" ? a.effect : [];
+    // スーパーボーナス is part of the same spell: appended to its steps (a modal spell gets it as its own ability)
+    const merged = bonus && Array.isArray(effect) ? [...effect, ...bonus] : effect;
+    s.queue.push({ id: s.nextAbilityId++, controller, source: iid, spell: true, optional: false, effect: merged });
+    if (bonus && !Array.isArray(effect)) s.queue.push({ id: s.nextAbilityId++, controller, source: iid, spell: false, optional: false, effect: bonus });
+  }
+
+  /** The xB effect of a スーパー・S・トリガー card, if it applies now (its owner has no shields left). */
+  private superBonus(owner: PlayerId, iid: number): Step[] | null {
+    if (this.state.players[owner].shields.length > 0) return null;
+    const b = cardOf(this.state, iid).abilities.find((x) => x.kind === "superBonus");
+    return b && b.kind === "superBonus" && Array.isArray(b.effect) ? b.effect : null;
   }
 
   /** Resolve queued abilities and run continuations until a player has to decide something. */
@@ -320,7 +369,8 @@ export class Game {
     const f = s.exec!;
     s.exec = null;
     if (skipped) this.emit({ t: "ability", player: f.ability.controller, source: f.ability.source, spell: f.ability.spell, skipped: true });
-    if (f.ability.spell) this.move(f.ability.source, "graveyard"); // a cast spell is put into the graveyard after resolving
+    // a cast spell is put into the graveyard after resolving (チャージャー: into the mana zone)
+    if (f.ability.spell) this.move(f.ability.source, has(cardOf(s, f.ability.source), "charger") ? "mana" : "graveyard");
   }
 
   private runExec() {
@@ -515,6 +565,8 @@ export class Game {
     switch (c.k) {
       case "phase":
         if (c.phase === "attack") return this.backToAttack();
+        if (c.phase === "breakShield" && !s.pendingBreak) return this.backToAttack();
+        if (c.phase === "breakShield" && s.players[other(s.active)].shields.length === 0) return this.afterBreakDone();
         s.phase = c.phase;
         s.decider = c.decider;
         return;
@@ -558,6 +610,44 @@ export class Game {
     }
   }
 
+  /** Shields ran out while more breaks were pending (e.g. a シールド・セイバー resolved): finish the break. */
+  private afterBreakDone() {
+    this.state.pendingBreak!.remaining = 0;
+    this.afterBreak();
+  }
+
+  /** Break one shield (into its owner's hand). */
+  private breakOne(index: number) {
+    const s = this.state;
+    const opp = s.players[other(s.active)];
+    const [iid] = opp.shields.splice(index, 1);
+    opp.hand.push(iid!);
+    const pb = s.pendingBreak!;
+    pb.broken.push(iid!);
+    pb.remaining -= 1;
+    this.emit({ t: "break", player: s.active, iid: iid!, index, shieldsLeft: opp.shields.length });
+    this.afterBreak();
+  }
+
+  /** More shields to break, or (all broken) the owner may now use S・トリガー / G・ストライク. */
+  private afterBreak() {
+    const s = this.state;
+    const opp = s.players[other(s.active)];
+    const pb = s.pendingBreak!;
+    if (pb.remaining > 0 && opp.shields.length > 0) {
+      s.continuations.push({ k: "phase", phase: "breakShield", decider: s.active });
+      return;
+    }
+    const triggers = pb.broken.filter((x) => opp.hand.includes(x) && (has(cardOf(s, x), "shieldTrigger") || has(cardOf(s, x), "gStrike")));
+    s.pendingBreak = null;
+    if (triggers.length === 0) {
+      s.continuations.push({ k: "phase", phase: "attack", decider: s.active });
+      return;
+    }
+    s.pendingTriggers = triggers;
+    s.continuations.push({ k: "triggerStep" });
+  }
+
   /** After the block decision: battle, or (player attacked) win / break shields. */
   private resolveAttack(blocker: number | null) {
     const s = this.state;
@@ -569,7 +659,7 @@ export class Game {
       return;
     }
     if (opp.shields.length === 0) return this.finish(s.active, "directAttack");
-    s.pendingBreak = { attacker, remaining: breaks(cardOf(s, attacker), opp.shields.length), broken: [] };
+    s.pendingBreak = { attacker, remaining: breaks(cardOf(s, attacker), opp.shields.length, currentPower(s, attacker, true)), broken: [] };
     s.phase = "breakShield";
     s.decider = s.active;
   }
@@ -671,6 +761,7 @@ export class Game {
         return this.pump();
       case "endAttack":
         if (s.phase !== "attack") bad("not in attack phase");
+        if (mustStillAttack(s)) bad("a creature that must attack can still attack");
         this.emit({ t: "pass", player: p, phase: "attack" });
         for (const c of me.battle) this.queueTriggers(c.iid, "turnEnd");
         s.continuations.push({ k: "nextTurn" });
@@ -678,34 +769,57 @@ export class Game {
       case "breakShield": {
         if (s.phase !== "breakShield" || !s.pendingBreak) bad("no shield to break");
         if (!Number.isInteger(a.index) || a.index < 0 || a.index >= opp.shields.length) bad("no such shield");
-        const [iid] = opp.shields.splice(a.index, 1);
-        opp.hand.push(iid!);
+        // シールド・セイバー: the defender may destroy one instead of this shield
+        if (shieldSavers(s, other(p)).length > 0) {
+          s.pendingBreak!.saving = a.index;
+          s.phase = "save";
+          s.decider = other(p);
+          return;
+        }
+        this.breakOne(a.index);
+        return this.pump();
+      }
+      case "save": {
+        if (s.phase !== "save" || !shieldSavers(s, s.decider).includes(a.iid)) bad("cannot save with that");
         const pb = s.pendingBreak!;
-        pb.broken.push(iid!);
+        pb.saving = undefined;
         pb.remaining -= 1;
-        this.emit({ t: "break", player: p, iid: iid!, index: a.index, shieldsLeft: opp.shields.length });
-        if (pb.remaining > 0 && opp.shields.length > 0) return;
-        // All shields of this attack are in the hand: the owner may now use their S・トリガー.
-        const triggers = pb.broken.filter((x) => has(cardOf(s, x), "shieldTrigger"));
-        if (triggers.length === 0) return this.backToAttack();
-        s.pendingBreak = null;
-        s.pendingTriggers = triggers;
-        s.phase = "trigger";
-        s.decider = other(p);
-        return;
+        this.emit({ t: "save", player: s.decider, iid: a.iid });
+        this.destroy(a.iid);
+        this.afterBreak();
+        return this.pump();
+      }
+      case "noSave": {
+        if (s.phase !== "save") bad("no shield to save");
+        const index = s.pendingBreak!.saving!;
+        s.pendingBreak!.saving = undefined;
+        this.breakOne(index);
+        return this.pump();
       }
       case "useTrigger": {
-        if (s.phase !== "trigger" || !s.pendingTriggers.includes(a.iid)) bad("not a usable S・トリガー");
+        if (s.phase !== "trigger" || !s.pendingTriggers.includes(a.iid)) bad("not a usable S・トリガー / G・ストライク");
         if (!opp.hand.includes(a.iid)) bad("card not in hand");
-        opp.hand = opp.hand.filter((x) => x !== a.iid);
+        const card = cardOf(s, a.iid);
+        const defender = other(p);
         s.pendingTriggers = s.pendingTriggers.filter((x) => x !== a.iid);
-        this.emit({ t: "trigger", player: other(p), iid: a.iid });
-        if (cardOf(s, a.iid).type === "spell") {
-          // S・トリガー spell: cast for free
-          opp.resolving.push(a.iid);
-          this.emit({ t: "cast", player: other(p), iid: a.iid, mana: [], free: true });
-          this.queueSpell(other(p), a.iid);
-        } else this.enter(other(p), a.iid);
+        if (!has(card, "shieldTrigger")) {
+          // G・ストライク: the card stays in the hand; choose an attacker's creature that cannot attack this turn
+          this.emit({ t: "trigger", player: defender, iid: a.iid, kind: "gStrike" });
+          s.queue.push({ id: s.nextAbilityId++, controller: defender, source: a.iid, spell: false, optional: false, effect: G_STRIKE });
+        } else {
+          const bonus = this.superBonus(defender, a.iid);
+          opp.hand = opp.hand.filter((x) => x !== a.iid);
+          this.emit({ t: "trigger", player: defender, iid: a.iid });
+          if (card.type === "spell") {
+            // S・トリガー spell: cast for free
+            opp.resolving.push(a.iid);
+            this.emit({ t: "cast", player: defender, iid: a.iid, mana: [], free: true });
+            this.queueSpell(defender, a.iid, bonus);
+          } else {
+            this.enter(defender, a.iid);
+            if (bonus) s.queue.push({ id: s.nextAbilityId++, controller: defender, source: a.iid, spell: false, optional: false, effect: bonus });
+          }
+        }
         s.continuations.push({ k: "triggerStep" });
         return this.pump();
       }

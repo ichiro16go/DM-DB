@@ -19,7 +19,8 @@
     "dev:web": "vite --config web/vite.config.ts",
     "meta": "tsx src/meta/cli.ts",
     "job:meta": "tsx src/jobs/meta-update.ts",
-    "sim": "tsx src/sim/cli.ts"
+    "sim": "tsx src/sim/cli.ts",
+    "sim:coverage": "tsx src/sim/coverage.ts"
   },
   "type": "module",
   "dependencies": {

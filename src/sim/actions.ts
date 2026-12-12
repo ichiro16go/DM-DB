@@ -14,6 +14,8 @@ export type Action =
   | { type: "block"; blocker: number }
   | { type: "noBlock" }
   | { type: "breakShield"; index: number }
+  | { type: "save"; iid: number } // シールド・セイバー: destroy it instead of the shield
+  | { type: "noSave" }
   | { type: "useTrigger"; iid: number }
   | { type: "doneTriggers" }
   // while resolving effects (phase "effect")
@@ -99,9 +101,10 @@ export function attackTargets(s: GameState, c: Creature): ("player" | number)[] 
   if (sick && !speed && !mach) return [];
   const out: ("player" | number)[] = [];
   if ((!sick || speed) && !cannotAttackPlayer(card)) out.push("player");
+  const untappedOk = mach || (has(card, "canAttackUntapped") && !sick);
   for (const t of s.players[other(s.active)].battle) {
-    if (isProtected(s, t)) continue;
-    if (t.tapped || mach) out.push(t.iid);
+    if (isProtected(s, t) || has(cardOf(s, t.iid), "cannotBeAttacked")) continue;
+    if (t.tapped || untappedOk) out.push(t.iid);
   }
   return out;
 }
@@ -114,6 +117,12 @@ export function blockersFor(s: GameState, defender: PlayerId, attacker: number, 
     .filter((c) => has(cardOf(s, c.iid), "blocker") || (target !== "player" && has(cardOf(s, c.iid), "guardman")))
     .map((c) => c.iid);
 }
+
+/** 「可能なら毎ターン攻撃する」: one of these can still attack, so the attack step cannot end yet. */
+export const mustStillAttack = (s: GameState) => s.players[s.active].battle.some((c) => has(cardOf(s, c.iid), "mustAttack") && attackTargets(s, c).length > 0);
+
+/** シールド・セイバー creatures of `p` (any may be destroyed instead of a shield). */
+export const shieldSavers = (s: GameState, p: PlayerId) => s.players[p].battle.filter((c) => has(cardOf(s, c.iid), "shieldSaver")).map((c) => c.iid);
 
 /**
  * Legal actions for the player who decides now (state.decider). Never empty while the game is running (every phase has a
@@ -144,7 +153,7 @@ export function legalActions(s: GameState): Action[] {
     case "attack": {
       const out: Action[] = [];
       for (const c of me.battle) for (const target of attackTargets(s, c)) out.push({ type: "attack", attacker: c.iid, target });
-      out.push({ type: "endAttack" });
+      if (!mustStillAttack(s)) out.push({ type: "endAttack" });
       return out;
     }
     case "block": {
@@ -153,6 +162,8 @@ export function legalActions(s: GameState): Action[] {
     }
     case "breakShield":
       return opp.shields.map((_, index): Action => ({ type: "breakShield", index }));
+    case "save":
+      return [...shieldSavers(s, s.decider).map((iid): Action => ({ type: "save", iid })), { type: "noSave" }];
     case "trigger":
       return [...s.pendingTriggers.map((iid): Action => ({ type: "useTrigger", iid })), { type: "doneTriggers" }];
     case "effect": {

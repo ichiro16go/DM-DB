@@ -13,8 +13,12 @@ import type { Rng } from "./rng.js";
 export type Curve = Record<number, number>;
 export const DEFAULT_CURVE: Curve = { 2: 8, 3: 10, 4: 8, 5: 8, 6: 6 };
 
+/** Spells at most in an auto-generated deck (the rest are creatures). */
+export const DEFAULT_MAX_SPELLS = 10;
+
 export interface DeckSpec {
   civs: Civ[];
+  maxSpells?: number;
   curve?: Curve;
   size?: number;
   maxCopies?: number;
@@ -41,6 +45,16 @@ export const ABILITY_SCORE: Record<AbilityKind, number | ((a: Ability) => number
   unblockable: 1.5,
   manaTapped: -0.3,
   spell: (a) => (a.kind === "spell" ? effectScore(a.effect) : 0),
+  gStrike: 1,
+  cannotBeAttacked: 1,
+  canAttackUntapped: 1,
+  mustAttack: -0.3,
+  destroyedTo: 0.8,
+  exLife: 1,
+  charger: 0.8,
+  poweredBreaker: 1,
+  shieldSaver: 0.5,
+  superBonus: (a) => (a.kind === "superBonus" ? effectScore(a.effect) * 0.3 : 0),
   triggered: (a) => (a.kind === "triggered" ? effectScore(a.effect) * (a.when === "enter" ? 1 : a.when === "attack" ? 0.8 : 0.6) : 0),
 };
 
@@ -67,19 +81,27 @@ export const EFFECT_SCORE: Partial<Record<StepOp, number>> = {
   cannotAttack: 0.6,
 };
 
+/** Operations that hurt their controller when aimed at their own cards (their score counts negative). */
+const HARMFUL_TO_OWN = new Set<StepOp>(["destroy", "toGraveyard", "toDeckBottom", "toShield", "toHand", "tap"]);
+
+/** Self-mill per card (deck-out risk: 13 cards is most of a deck); judgement value. */
+export const MILL_SCORE = -0.4;
+
 export function effectScore(e: Effect): number {
   const steps = (xs: Step[]) => {
     let total = 0;
-    const counts = new Map<string, number>();
+    const counts = new Map<string, { n: number; own: boolean }>();
     for (const st of xs) {
       if (st.op === "select") {
-        // selecting the opponent's things is the useful direction for removal; own things count less
-        counts.set(st.as, (st.count === "all" ? 2 : st.count) * (st.from.owner === "self" ? 0.5 : 1));
+        counts.set(st.as, { n: st.count === "all" ? 2 : st.count, own: st.from.owner === "self" });
         continue;
       }
-      const w = EFFECT_SCORE[st.op] ?? 0;
-      const n = "n" in st ? st.n : "target" in st ? (counts.get(st.target) ?? 1) : 1;
-      total += w * n * (st.optional ? 0.9 : 1);
+      const w = st.op === "mill" ? MILL_SCORE : (EFFECT_SCORE[st.op] ?? 0);
+      const sel = "target" in st ? counts.get(st.target) : undefined;
+      const n = "n" in st ? st.n : (sel?.n ?? 1);
+      // aimed at my own cards: removal-like operations are drawbacks (「自分のクリーチャーを1体破壊する」)
+      const sign = (sel?.own && HARMFUL_TO_OWN.has(st.op)) || (st.op === "discard" && st.player === "self") ? -1 : 1;
+      total += sign * w * n * (st.optional && sign > 0 ? 0.9 : st.optional ? 0 : 1);
     }
     return total;
   };
@@ -101,6 +123,8 @@ export function cardScore(c: SimCard): number {
 export function generateDeck(pool: SimCard[], spec: DeckSpec, rng: Rng): SimCard[] {
   const size = spec.size ?? DEFAULT_CONFIG.deckSize;
   const maxCopies = spec.maxCopies ?? DEFAULT_CONFIG.maxCopies;
+  const maxSpells = spec.maxSpells ?? DEFAULT_MAX_SPELLS;
+  let spells = 0;
   const curve = spec.curve ?? DEFAULT_CURVE;
   // single-civ cards of the chosen civs (multi-colored only if all its civs are chosen)
   const cands = pool.filter((c) => c.civs.length > 0 && c.civs.every((x) => spec.civs.includes(x)));
@@ -114,7 +138,7 @@ export function generateDeck(pool: SimCard[], spec: DeckSpec, rng: Rng): SimCard
     // nearest cost (ties → cheaper) that still has a card with copies left
     const order = [...costs].sort((a, b) => Math.abs(a - cost) - Math.abs(b - cost) || a - b);
     for (const k of order) {
-      const avail = byCost.get(k)!.filter((c) => (copies.get(c.id) ?? 0) < maxCopies);
+      const avail = byCost.get(k)!.filter((c) => (copies.get(c.id) ?? 0) < maxCopies && (c.type !== "spell" || spells < maxSpells));
       if (avail.length === 0) continue;
       // prefer the best cards of that cost (evaluation score), with some variety
       avail.sort((a, b) => cardScore(b) - cardScore(a) || a.id.localeCompare(b.id));
@@ -122,6 +146,7 @@ export function generateDeck(pool: SimCard[], spec: DeckSpec, rng: Rng): SimCard
       const card = rng.pick(top);
       copies.set(card.id, (copies.get(card.id) ?? 0) + 1);
       deck.push(card);
+      if (card.type === "spell") spells++;
       return true;
     }
     return false;

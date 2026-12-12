@@ -67,7 +67,7 @@ describe("ability text → abilities", () => {
     expect(BREAKER_SHIELDS).toMatchObject({ W: 2, T: 3, Q: 4 });
   });
   it("reports unknown lines instead of ignoring them", () => {
-    const r = parseAbilities(["ブロッカー", "このクリーチャーが出た時、カードを1枚引く。"]);
+    const r = parseAbilities(["ブロッカー", "このクリーチャーが出た時、カードを1枚引く。"]); // (Phase 2 table only: effects are read by the Phase 3 grammar)
     expect(r.abilities).toEqual([{ kind: "blocker" }]);
     expect(r.unsupported).toEqual(["このクリーチャーが出た時、カードを1枚引く。"]);
   });
@@ -342,7 +342,7 @@ function crossCheck(db: Database) {
     slayer: () => "スレイヤー",
     shieldTrigger: () => "S・トリガー",
   };
-  // DB keyword names the simulator's table covers
+  // DB keyword names the simulator's table covers (スーパー・S・トリガー counts as S・トリガー + a bonus)
   const SUPPORTED = new Set([
     "ブロッカー",
     "ガードマン",
@@ -372,7 +372,7 @@ function crossCheck(db: Database) {
       checked++;
       const mine = new Set(sim.abilities.flatMap((a) => (KW[a.kind] ? [KW[a.kind]!(a)!] : [])));
       const rows = dbKw.all(c.id) as { keyword: string; value: number | null }[];
-      const theirs = new Set(rows.map((k) => k.keyword).filter((k) => SUPPORTED.has(k)));
+      const theirs = new Set(rows.map((k) => (k.keyword === "スーパー・S・トリガー" ? "S・トリガー" : k.keyword)).filter((k) => SUPPORTED.has(k)));
       const pa = sim.abilities.find((a) => a.kind === "powerAttacker");
       const dbPa = rows.find((k) => k.keyword === "パワーアタッカー");
       const same = mine.size === theirs.size && [...mine].every((k) => theirs.has(k));

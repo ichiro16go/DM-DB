@@ -21,10 +21,28 @@ export type Ability =
   | { kind: "cannotAttack"; target: "any" | "player" }
   | { kind: "unblockable" }
   | { kind: "manaTapped" }
+  | { kind: "cannotBeAttacked" }
+  | { kind: "canAttackUntapped" }
+  /** 可能なら毎ターン攻撃する */
+  | { kind: "mustAttack" }
+  /** 破壊される時、墓地に置くかわりに…に置く */
+  | { kind: "destroyedTo"; zone: "mana" | "hand" }
   /** Phase 3: what a spell does when cast */
   | { kind: "spell"; effect: Effect }
   /** Phase 3: an ability that triggers (「出た時」「攻撃する時」…) */
-  | { kind: "triggered"; when: Trigger; optional: boolean; effect: Effect };
+  | { kind: "triggered"; when: Trigger; optional: boolean; effect: Effect }
+  /** G・ストライク: when broken, may choose an opponent creature: it cannot attack this turn */
+  | { kind: "gStrike" }
+  /** EXライフ: on entering, top card of the deck becomes a shield; when leaving, that shield goes instead */
+  | { kind: "exLife" }
+  /** チャージャー: after casting, goes to the mana zone instead of the graveyard */
+  | { kind: "charger" }
+  /** パワード・ブレイカー: one more shield per 6000 power */
+  | { kind: "poweredBreaker" }
+  /** シールド・セイバー: when one of its owner's shields would be broken, may be destroyed instead */
+  | { kind: "shieldSaver" }
+  /** スーパー・S・トリガー bonus (xB): added when used as a trigger with no shields left */
+  | { kind: "superBonus"; effect: Effect };
 
 export type AbilityKind = Ability["kind"];
 
@@ -49,6 +67,13 @@ export const ABILITY_TABLE: Rule[] = [
   { re: /^このクリーチャーは、?攻撃(することが)?できない。$/, make: () => ({ kind: "cannotAttack", target: "any" }) },
   { re: /^このクリーチャーはブロックされない。$/, make: () => ({ kind: "unblockable" }) },
   { re: /^マナゾーンに置く時、このカードはタップして置く。$/, make: () => ({ kind: "manaTapped" }) },
+  { re: /^このクリーチャーは攻撃されない。$/, make: () => ({ kind: "cannotBeAttacked" }) },
+  { re: /^このクリーチャーは、?タップされていないクリーチャーを攻撃できる。$/, make: () => ({ kind: "canAttackUntapped" }) },
+  { re: /^このクリーチャーは、?可能(?:なら|であれば)毎ターン攻撃する。$/, make: () => ({ kind: "mustAttack" }) },
+  {
+    re: /^このクリーチャーが破壊される時、墓地に置くかわりに(?:自分の)?(マナゾーン|手札)に(?:置く|戻す)。$/,
+    make: (m) => ({ kind: "destroyedTo", zone: m[1] === "手札" ? "hand" : "mana" }),
+  },
 ];
 
 /** NFKC, drop reminder text in parentheses (nested too) and marks like {NW}; trim. */
@@ -92,9 +117,13 @@ type HasAbilities = { abilities: readonly Ability[] };
 
 export const has = (c: HasAbilities, kind: AbilityKind) => c.abilities.some((a) => a.kind === kind);
 
-/** Shields one attack breaks (1 without a breaker; the largest breaker wins). */
-export function breaks(c: HasAbilities, shieldsLeft: number): number {
+/** パワード・ブレイカー: one more shield per this much power (rule value). */
+export const POWERED_BREAKER_STEP = 6000;
+
+/** Shields one attack breaks (1 without a breaker; the largest breaker wins). `power`: current power, for パワード・ブレイカー. */
+export function breaks(c: HasAbilities & { power?: number }, shieldsLeft: number, power?: number): number {
   let n = 1;
+  if (has(c, "poweredBreaker")) n = 1 + Math.floor((power ?? c.power ?? 0) / POWERED_BREAKER_STEP);
   for (const a of c.abilities) if (a.kind === "breaker") n = Math.max(n, a.shields === "all" ? shieldsLeft : a.shields);
   return Math.min(n, shieldsLeft);
 }
@@ -154,5 +183,25 @@ export function abilityLabel(a: Ability): string {
       return "呪文の効果";
     case "triggered":
       return `${TRIGGER_LABEL[a.when]}の能力`;
+    case "gStrike":
+      return "G・ストライク";
+    case "cannotBeAttacked":
+      return "攻撃されない";
+    case "canAttackUntapped":
+      return "アンタップを攻撃できる";
+    case "mustAttack":
+      return "可能なら毎ターン攻撃";
+    case "destroyedTo":
+      return `破壊時${a.zone === "mana" ? "マナ" : "手札"}へ`;
+    case "exLife":
+      return "EXライフ";
+    case "charger":
+      return "チャージャー";
+    case "poweredBreaker":
+      return "パワード・ブレイカー";
+    case "shieldSaver":
+      return "シールド・セイバー";
+    case "superBonus":
+      return "スーパーボーナス";
   }
 }

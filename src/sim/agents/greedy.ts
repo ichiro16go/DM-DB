@@ -28,6 +28,12 @@ export interface GreedyParams {
   useTriggers: boolean;
   /** decline optional card draws when my deck has this many cards or fewer (avoid decking out) */
   stopDrawingAtDeck: number;
+  /** シールド・セイバー: always save when I have this many shields or fewer … */
+  saveAtShields: number;
+  /** … otherwise only with a saver scoring at most this */
+  saveIfScoreAtMost: number;
+  /** play a card that mills my own deck only if my deck holds more than (milled cards × this) */
+  millSafety: number;
 }
 
 export const DEFAULT_GREEDY: GreedyParams = {
@@ -39,6 +45,9 @@ export const DEFAULT_GREEDY: GreedyParams = {
   chumpBlockAtShields: 2,
   useTriggers: true,
   stopDrawingAtDeck: 5,
+  saveAtShields: 2,
+  saveIfScoreAtMost: 3,
+  millSafety: 2,
 };
 
 const spellEffect = (c: SimCard): Effect | null => {
@@ -105,7 +114,19 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
             })
             .sort((a, b) => cardScore(card(b.iid)) - cardScore(card(a.iid)));
           if (casts.length > 0) return casts[0]!;
-          const summons = legal.filter((a): a is Extract<Action, { type: "summon" }> => a.type === "summon");
+          // never play a card whose own-deck milling could deck me out (「攻撃する時、自分の山札の上から13枚を墓地に置く」)
+          const selfMill = (c: SimCard) =>
+            c.abilities.reduce(
+              (sum, ab) =>
+                sum +
+                (ab.kind === "triggered" || ab.kind === "spell"
+                  ? (Array.isArray(ab.effect) ? ab.effect : ab.effect.modes.flat()).reduce((t, st) => t + (st.op === "mill" ? st.n : 0), 0)
+                  : 0),
+              0,
+            );
+          const summons = legal
+            .filter((a): a is Extract<Action, { type: "summon" }> => a.type === "summon")
+            .filter((a) => selfMill(card(a.iid)) * p.millSafety < view.self.deckCount);
           if (summons.length === 0) return first("endMain")!;
           // the most expensive castable creature (uses the mana best), then the best score
           return summons.sort((a, b) => card(b.iid).cost - card(a.iid).cost || cardScore(card(b.iid)) - cardScore(card(a.iid)))[0]!;
@@ -113,6 +134,8 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
 
         case "attack": {
           const attacks = legal.filter((a): a is Extract<Action, { type: "attack" }> => a.type === "attack");
+          // 「可能なら毎ターン攻撃する」 may leave no way to end the attack step: then attack with it
+          const orAttack = () => first("endAttack") ?? attacks.sort((a, b) => atk(mine(b.attacker)) - atk(mine(a.attacker)))[0]!;
           if (attacks.length === 0) return first("endAttack")!;
           const mine = (iid: number) => view.self.battle.find((c) => c.iid === iid)!.card;
           const theirs = (iid: number) => view.opponent.battle.find((c) => c.iid === iid)!.card;
@@ -147,7 +170,7 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
             .filter((a) => racing || (survivesBlocks(view, mine(a.attacker), "player") && safeFromCounter(mine(a.attacker))))
             .sort((a, b) => breaks(mine(b.attacker), 5) - breaks(mine(a.attacker), 5) || atk(mine(b.attacker)) - atk(mine(a.attacker)));
           if (goodFace.length > 0) return goodFace[0]!;
-          return first("endAttack")!;
+          return orAttack();
         }
 
         case "block": {
@@ -177,6 +200,15 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
           // e. chump-block a breaker when shields are low
           if (at.target === "player" && breaks(A, view.self.shieldCount) >= 2 && view.self.shieldCount <= p.chumpBlockAtShields) return cheapest();
           return first("noBlock")!;
+        }
+
+        case "save": {
+          // シールド・セイバー: give up a cheap creature for a shield when shields are low or it is worth little
+          const saves = legal.filter((x): x is Extract<Action, { type: "save" }> => x.type === "save");
+          const card = (iid: number) => view.self.battle.find((c) => c.iid === iid)!.card;
+          const cheapest = saves.sort((a, b) => cardScore(card(a.iid)) - cardScore(card(b.iid)))[0];
+          if (cheapest && (view.self.shieldCount <= p.saveAtShields || cardScore(card(cheapest.iid)) <= p.saveIfScoreAtMost)) return cheapest;
+          return first("noSave")!;
         }
 
         case "trigger":
