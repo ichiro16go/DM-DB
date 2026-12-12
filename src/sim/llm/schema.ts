@@ -1,55 +1,70 @@
 /**
  * Phase 3b: the JSON shape Claude must return for one card (structured outputs), and its conversion
- * to the simulator's abilities. Structured outputs need every property listed and no recursion, so
- * optional fields are `nullable` here and dropped when converting.
+ * to the simulator's abilities.
+ *
+ * The shape is deliberately FLAT: one object type for every ability and one for every step, with the
+ * fields a kind does not use set to null. (A union per kind compiles into a grammar the API rejects
+ * as too large.) Which fields each kind needs is checked here after the response arrives, so a
+ * malformed answer is reported as invalid instead of being guessed at.
  */
 import { z } from "zod";
-import type { Ability } from "../abilities.js";
-import type { Effect, Step } from "../effects/types.js";
+import type { Ability, AbilityKind } from "../abilities.js";
+import type { Civ } from "../cards.js";
+import type { Effect, Selector, Step, StepOp, Trigger } from "../effects/types.js";
 
 const int = z.number().int();
 const civ = z.enum(["光", "水", "闇", "火", "自然"]);
-const optional = z.boolean().nullable().describe("「〜してもよい」: ask the controller first");
 
-const selector = z.object({
-  zone: z.enum(["battle", "hand", "mana", "graveyard", "shield", "deck"]),
-  owner: z.enum(["self", "opponent", "any"]),
-  filter: z
-    .object({
-      type: z.enum(["creature", "spell"]).nullable(),
-      maxPower: int.nullable(),
-      minPower: int.nullable(),
-      maxCost: int.nullable(),
-      minCost: int.nullable(),
-      tapped: z.boolean().nullable(),
-      civs: z.array(civ).nullable(),
-      notSelf: z.boolean().nullable(),
-    })
-    .nullable(),
+export const STEP_OPS = [
+  "select",
+  "destroy",
+  "toHand",
+  "tap",
+  "untap",
+  "toMana",
+  "toGraveyard",
+  "toDeckBottom",
+  "toShield",
+  "draw",
+  "mill",
+  "manaFromDeck",
+  "shieldFromDeck",
+  "discard",
+  "battle",
+  "power",
+  "cannotAttack",
+] as const satisfies readonly StepOp[];
+
+const step = z.object({
+  op: z.enum(STEP_OPS),
+  // select
+  as: z.string().nullish(),
+  zone: z.enum(["battle", "hand", "mana", "graveyard", "shield", "deck"]).nullish(),
+  owner: z.enum(["self", "opponent", "any"]).nullish(),
+  cardType: z.enum(["creature", "spell"]).nullish(),
+  maxPower: int.nullish(),
+  minPower: int.nullish(),
+  maxCost: int.nullish(),
+  minCost: int.nullish(),
+  tapped: z.boolean().nullish(),
+  civs: z.array(civ).nullish(),
+  count: int.nullish().describe("number to select; -1 = all"),
+  chooser: z.enum(["self", "opponent"]).nullish(),
+  upTo: z.boolean().nullish(),
+  random: z.boolean().nullish(),
+  // operations on selected cards
+  target: z.string().nullish().describe('variable from a select, or "self"'),
+  // draw / mill / manaFromDeck / shieldFromDeck / discard
+  n: int.nullish(),
+  player: z.enum(["self", "opponent"]).nullish(),
+  // power / cannotAttack
+  plus: int.nullish(),
+  until: z.enum(["endOfTurn", "nextOwnTurn"]).nullish(),
+  alsoBlock: z.boolean().nullish(),
+  optional: z.boolean().nullish().describe("「〜してもよい」"),
 });
 
-const step = z.union([
-  z.object({
-    op: z.literal("select"),
-    as: z.string(),
-    from: selector,
-    count: z.union([int, z.literal("all")]),
-    chooser: z.enum(["self", "opponent"]).nullable(),
-    upTo: z.boolean().nullable(),
-    random: z.boolean().nullable(),
-    optional,
-  }),
-  z.object({ op: z.enum(["destroy", "toHand", "tap", "untap", "toMana", "toGraveyard", "toDeckBottom", "toShield"]), target: z.string(), optional }),
-  z.object({ op: z.enum(["draw", "mill", "manaFromDeck", "shieldFromDeck"]), n: int, optional }),
-  z.object({ op: z.literal("discard"), player: z.enum(["self", "opponent"]), n: int, random: z.boolean(), optional }),
-  z.object({ op: z.literal("battle"), target: z.string(), optional }),
-  z.object({ op: z.literal("power"), target: z.string(), plus: int, until: z.enum(["endOfTurn", "nextOwnTurn"]), optional }),
-  z.object({ op: z.literal("cannotAttack"), target: z.string(), until: z.enum(["endOfTurn", "nextOwnTurn"]), alsoBlock: z.boolean().nullable(), optional }),
-]);
-
-const effect = z.union([z.object({ steps: z.array(step) }), z.object({ chooseModes: int, repeat: z.boolean(), modes: z.array(z.array(step)) })]);
-
-export const SIMPLE_KINDS = [
+export const ABILITY_KINDS = [
   "blocker",
   "guardman",
   "speedAttacker",
@@ -67,18 +82,29 @@ export const SIMPLE_KINDS = [
   "charger",
   "poweredBreaker",
   "shieldSaver",
-] as const;
+  "breaker",
+  "powerAttacker",
+  "battlePower",
+  "cannotAttack",
+  "destroyedTo",
+  "spell",
+  "triggered",
+  "superBonus",
+] as const satisfies readonly AbilityKind[];
 
-const ability = z.union([
-  z.object({ kind: z.enum(SIMPLE_KINDS) }),
-  z.object({ kind: z.literal("breaker"), shields: z.union([int, z.literal("all")]) }),
-  z.object({ kind: z.enum(["powerAttacker", "battlePower"]), plus: int }),
-  z.object({ kind: z.literal("cannotAttack"), target: z.enum(["any", "player"]) }),
-  z.object({ kind: z.literal("destroyedTo"), zone: z.enum(["mana", "hand"]) }),
-  z.object({ kind: z.literal("spell"), effect }),
-  z.object({ kind: z.literal("triggered"), when: z.enum(["enter", "attack", "block", "destroyed", "turnStart", "turnEnd"]), effect }),
-  z.object({ kind: z.literal("superBonus"), effect }),
-]);
+const ability = z.object({
+  kind: z.enum(ABILITY_KINDS),
+  shields: int.nullish().describe("breaker: 2, 3, 4, or -1 = all"),
+  plus: int.nullish().describe("powerAttacker / battlePower"),
+  target: z.enum(["any", "player"]).nullish().describe("cannotAttack"),
+  zone: z.enum(["mana", "hand"]).nullish().describe("destroyedTo"),
+  when: z.enum(["enter", "attack", "block", "destroyed", "turnStart", "turnEnd"]).nullish().describe("triggered"),
+  // spell / triggered / superBonus: either steps, or chooseModes + modes
+  steps: z.array(step).nullish(),
+  chooseModes: int.nullish(),
+  repeat: z.boolean().nullish(),
+  modes: z.array(z.array(step)).nullish(),
+});
 
 export const ConversionSchema = z.object({
   abilities: z.array(ability),
@@ -86,38 +112,207 @@ export const ConversionSchema = z.object({
   unsupported: z.array(z.string()),
 });
 export type Conversion = z.infer<typeof ConversionSchema>;
+type FlatStep = z.infer<typeof step>;
+type FlatAbility = z.infer<typeof ability>;
 
-// ---------------------------------------------------------------- → simulator abilities
+// ---------------------------------------------------------------- flat → simulator abilities
 
-/** Drop null fields (structured outputs' "absent"). */
-function clean<T>(o: T): T {
-  if (Array.isArray(o)) return o.map(clean) as T;
-  if (o && typeof o === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(o)) if (v !== null && v !== undefined && !(k === "optional" && v === false)) out[k] = clean(v);
-    // an empty filter means no filter
-    if ("filter" in out && out.filter && Object.keys(out.filter as object).length === 0) delete out.filter;
-    return out as T;
+export class ConversionError extends Error {}
+
+const need = <T>(v: T | null | undefined, what: string): T => {
+  if (v === null || v === undefined) throw new ConversionError(`${what} がない`);
+  return v;
+};
+const opt = <K extends string, V>(k: K, v: V | null | undefined) => (v === null || v === undefined || v === false ? {} : ({ [k]: v } as Record<K, V>));
+
+function toStep(s: FlatStep): Step {
+  const o = opt("optional", s.optional);
+  switch (s.op) {
+    case "select": {
+      const filter: NonNullable<Selector["filter"]> = {
+        ...opt("type", s.cardType),
+        ...opt("maxPower", s.maxPower),
+        ...opt("minPower", s.minPower),
+        ...opt("maxCost", s.maxCost),
+        ...opt("minCost", s.minCost),
+        ...(s.tapped == null ? {} : { tapped: s.tapped }),
+        ...(s.civs && s.civs.length ? { civs: s.civs as Civ[] } : {}),
+      };
+      const count = need(s.count, "select の count");
+      return {
+        op: "select",
+        as: need(s.as, "select の as"),
+        from: { zone: need(s.zone, "select の zone"), owner: need(s.owner, "select の owner"), ...(Object.keys(filter).length ? { filter } : {}) },
+        count: count < 0 ? "all" : count,
+        ...opt("chooser", s.chooser),
+        ...opt("upTo", s.upTo),
+        ...opt("random", s.random),
+        ...o,
+      };
+    }
+    case "draw":
+    case "mill":
+    case "manaFromDeck":
+    case "shieldFromDeck":
+      return { op: s.op, n: need(s.n, `${s.op} の n`), ...o };
+    case "discard":
+      return { op: "discard", player: need(s.player, "discard の player"), n: need(s.n, "discard の n"), random: !!s.random, ...o };
+    case "battle":
+      return { op: "battle", target: need(s.target, "battle の target"), ...o };
+    case "power":
+      return { op: "power", target: need(s.target, "power の target"), plus: need(s.plus, "power の plus"), until: need(s.until, "power の until"), ...o };
+    case "cannotAttack":
+      return {
+        op: "cannotAttack",
+        target: need(s.target, "cannotAttack の target"),
+        until: need(s.until, "cannotAttack の until"),
+        ...opt("alsoBlock", s.alsoBlock),
+        ...o,
+      };
+    default:
+      return { op: s.op, target: need(s.target, `${s.op} の target`), ...o };
   }
-  return o;
 }
 
-const toEffect = (e: z.infer<typeof effect>): Effect =>
-  "steps" in e ? (clean(e.steps) as Step[]) : { chooseModes: e.chooseModes, ...(e.repeat ? { repeat: true } : {}), modes: clean(e.modes) as Step[][] };
+function toEffect(a: FlatAbility): Effect {
+  if (a.modes && a.modes.length)
+    return { chooseModes: need(a.chooseModes, "chooseModes"), ...opt("repeat", a.repeat), modes: a.modes.map((m) => m.map(toStep)) };
+  return need(a.steps, `${a.kind} の steps`).map(toStep);
+}
 
+/** Flat answer → abilities. Throws ConversionError when a kind lacks a field it needs. */
 export function toAbilities(c: Conversion): Ability[] {
   return c.abilities.map((a): Ability => {
     switch (a.kind) {
       case "spell":
       case "superBonus":
-        return { kind: a.kind, effect: toEffect(a.effect) };
+        return { kind: a.kind, effect: toEffect(a) };
       case "triggered":
-        return { kind: "triggered", when: a.when, optional: false, effect: toEffect(a.effect) };
+        return { kind: "triggered", when: need(a.when, "triggered の when") as Trigger, optional: false, effect: toEffect(a) };
+      case "breaker": {
+        const n = need(a.shields, "breaker の shields");
+        return { kind: "breaker", shields: n < 0 ? "all" : n };
+      }
+      case "powerAttacker":
+      case "battlePower":
+        return { kind: a.kind, plus: need(a.plus, `${a.kind} の plus`) };
+      case "cannotAttack":
+        return { kind: "cannotAttack", target: need(a.target, "cannotAttack の target") };
+      case "destroyedTo":
+        return { kind: "destroyedTo", zone: need(a.zone, "destroyedTo の zone") };
       default:
-        return clean(a) as Ability;
+        return { kind: a.kind } as Ability;
     }
   });
 }
+
+// ---------------------------------------------------------------- abilities → flat (worked examples, tests)
+
+const NULL_STEP: Omit<FlatStep, "op"> = {
+  as: null,
+  zone: null,
+  owner: null,
+  cardType: null,
+  maxPower: null,
+  minPower: null,
+  maxCost: null,
+  minCost: null,
+  tapped: null,
+  civs: null,
+  count: null,
+  chooser: null,
+  upTo: null,
+  random: null,
+  target: null,
+  n: null,
+  player: null,
+  plus: null,
+  until: null,
+  alsoBlock: null,
+  optional: null,
+};
+
+function fromStep(st: Step): FlatStep {
+  const f: FlatStep = { ...NULL_STEP, op: st.op, optional: st.optional ?? null };
+  switch (st.op) {
+    case "select": {
+      const x = st.from.filter ?? {};
+      return {
+        ...f,
+        as: st.as,
+        zone: st.from.zone,
+        owner: st.from.owner,
+        cardType: x.type ?? null,
+        maxPower: x.maxPower ?? null,
+        minPower: x.minPower ?? null,
+        maxCost: x.maxCost ?? null,
+        minCost: x.minCost ?? null,
+        tapped: x.tapped ?? null,
+        civs: x.civs ?? null,
+        count: st.count === "all" ? -1 : st.count,
+        chooser: st.chooser ?? null,
+        upTo: st.upTo ?? null,
+        random: st.random ?? null,
+      };
+    }
+    case "draw":
+    case "mill":
+    case "manaFromDeck":
+    case "shieldFromDeck":
+      return { ...f, n: st.n };
+    case "discard":
+      return { ...f, player: st.player, n: st.n, random: st.random };
+    case "power":
+      return { ...f, target: st.target, plus: st.plus, until: st.until };
+    case "cannotAttack":
+      return { ...f, target: st.target, until: st.until, alsoBlock: st.alsoBlock ?? null };
+    default:
+      return { ...f, target: st.target };
+  }
+}
+
+const NULL_ABILITY: Omit<FlatAbility, "kind"> = {
+  shields: null,
+  plus: null,
+  target: null,
+  zone: null,
+  when: null,
+  steps: null,
+  chooseModes: null,
+  repeat: null,
+  modes: null,
+};
+
+export function toOutputShape(abilities: Ability[], unsupported: string[] = []): Conversion {
+  return {
+    abilities: abilities.map((a): FlatAbility => {
+      const base = { ...NULL_ABILITY, kind: a.kind };
+      const eff = (e: Effect) =>
+        Array.isArray(e) ? { steps: e.map(fromStep) } : { chooseModes: e.chooseModes, repeat: !!e.repeat, modes: e.modes.map((m) => m.map(fromStep)) };
+      switch (a.kind) {
+        case "spell":
+        case "superBonus":
+          return { ...base, ...eff(a.effect) };
+        case "triggered":
+          return { ...base, when: a.when, ...eff(a.effect) };
+        case "breaker":
+          return { ...base, shields: a.shields === "all" ? -1 : a.shields };
+        case "powerAttacker":
+        case "battlePower":
+          return { ...base, plus: a.plus };
+        case "cannotAttack":
+          return { ...base, target: a.target };
+        case "destroyedTo":
+          return { ...base, zone: a.zone };
+        default:
+          return base;
+      }
+    }),
+    unsupported,
+  };
+}
+
+// ---------------------------------------------------------------- checks and comparison
 
 /** Problems the schema cannot catch: variables used before they are selected, etc. */
 export function checkAbilities(abilities: Ability[], isSpell: boolean): string[] {
@@ -142,9 +337,7 @@ export function checkAbilities(abilities: Ability[], isSpell: boolean): string[]
   return problems;
 }
 
-// ---------------------------------------------------------------- comparison
-
-/** Variable names renamed by first use (t1, t2 …) so equal effects compare equal. */
+/** Variable names renamed by first use (v1, v2 …) and a redundant 「クリーチャー」 filter dropped, so equal effects compare equal. */
 function canonEffect(e: Effect): Effect {
   const rename = (steps: Step[]) => {
     const map = new Map<string, string>();

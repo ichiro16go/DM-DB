@@ -5,6 +5,7 @@
  *                            [--effort=medium] [--concurrency=4] [--dry-run]
  *                            [--export=meta/llm/pilot-sample.json]   write the sample + prompt (needs the card DB)
  *                            [--from=meta/llm/pilot-sample.json]     run from that file (no card DB needed)
+ *                            [--limit=N]                              only the first N cards (a cheap check run)
  *
  * Sample: half cards the hand-written grammar reads (their grammar output is the answer key), half
  * cards it does not (checked for validity, consistency with the DB's effect tags, and for review).
@@ -14,7 +15,6 @@
  * review.md (cards the grammar cannot read, side by side, for a human check).
  */
 import Anthropic from "@anthropic-ai/sdk";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { argv, env } from "node:process";
@@ -24,7 +24,7 @@ import type { Ability } from "../abilities.js";
 import { parseCardText } from "../effects/grammar.js";
 import { Rng } from "../rng.js";
 import { cardPrompt, PROMPT_VERSION, systemPrompt, type ExampleCard } from "./prompt.js";
-import { canonical, checkAbilities, ConversionSchema, sameAbilities, toAbilities, type Conversion } from "./schema.js";
+import { canonical, checkAbilities, ConversionError, ConversionSchema, type Conversion, sameAbilities, toAbilities } from "./schema.js";
 
 const arg = (n: string) =>
   argv
@@ -133,6 +133,7 @@ interface Result {
   stop?: string | null;
   error?: string;
   output?: Conversion;
+  raw?: string;
   abilities?: Ability[];
   problems?: string[];
   agrees?: boolean; // readable cards: same as the grammar
@@ -154,7 +155,7 @@ async function main() {
     // a sample exported earlier: no card DB needed (a fresh cloud session does not have data/dm.sqlite)
     const f = JSON.parse(readFileSync(from, "utf8")) as { promptVersion: string; sample: Card[]; system: string };
     if (f.promptVersion !== PROMPT_VERSION) console.log(`注意: サンプルのプロンプトの版 ${f.promptVersion} ≠ 現在 ${PROMPT_VERSION}`);
-    sample = f.sample;
+    sample = arg("limit") ? f.sample.slice(0, Number(arg("limit"))) : f.sample;
     system = f.system;
     if (existsSync(arg("db") ?? DEFAULT_DB_PATH)) db = openDb(arg("db") ?? DEFAULT_DB_PATH);
     console.log(`sample ${sample.length}（${from}）/ system prompt ${system.length} 字`);
@@ -182,7 +183,7 @@ async function main() {
   if (dry) {
     console.log("\n--- system prompt (先頭) ---\n" + system.slice(0, 1500) + "\n…");
     console.log("\n--- 1枚目の入力 ---\n" + cardPrompt(sample[0]!));
-    console.log("\n--- 出力スキーマ ---\n" + JSON.stringify(zodOutputFormat(ConversionSchema)).length + " 文字");
+    console.log("\n--- 出力スキーマ ---\n" + "（構造化出力は使わず、JSON をコード側で検証）");
     return;
   }
   // refuse to start without a credential (do not fire hundreds of requests that all fail)
@@ -201,17 +202,19 @@ async function main() {
   for (const model of models) {
     const results: Result[] = [];
     all[model] = results;
+    let abort = false;
     await pool(sample, concurrency, async (c) => {
+      if (abort) return;
       const t0 = Date.now();
       const card = { id: c.id, name: c.name, type: c.type, lines: c.lines, readable: !!c.grammar };
       let r: Result;
       try {
-        const res = await client.messages.parse({
+        const res = await client.messages.create({
           model,
           max_tokens: 16000,
           system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
           messages: [{ role: "user", content: cardPrompt(c) }],
-          output_config: { effort, format: zodOutputFormat(ConversionSchema) },
+          output_config: { effort },
         });
         const u = res.usage;
         const usage = {
@@ -220,21 +223,49 @@ async function main() {
           cacheRead: u.cache_read_input_tokens ?? 0,
           cacheWrite: u.cache_creation_input_tokens ?? 0,
         };
-        if (res.stop_reason !== "end_turn" || !res.parsed_output) {
-          r = { model, card, ok: false, stop: res.stop_reason, usage, ms: Date.now() - t0 };
+        const text = res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
+        const fail = (error: string): Result => ({ model, card, ok: false, stop: res.stop_reason, error, raw: text, usage, ms: Date.now() - t0 });
+        if (res.stop_reason !== "end_turn") {
+          r = fail(`stop: ${res.stop_reason}`);
         } else {
-          const abilities = toAbilities(res.parsed_output);
+          // structured outputs reject this schema ("compiled grammar is too large"), so the JSON is validated here instead
+          let parsed: Conversion;
+          let abilities: Ability[];
+          try {
+            const json = JSON.parse(extractJson(text));
+            const z = ConversionSchema.safeParse(json);
+            if (!z.success)
+              throw new ConversionError(
+                z.error.issues
+                  .slice(0, 3)
+                  .map((i) => `${i.path.join(".")}: ${i.message}`)
+                  .join("; "),
+              );
+            parsed = z.data;
+            abilities = toAbilities(parsed);
+          } catch (e) {
+            if (!(e instanceof ConversionError) && !(e instanceof SyntaxError)) throw e;
+            results.push(fail(`invalid: ${e.message}`.slice(0, 300)));
+            appendFileSync(join(out, `${model}.jsonl`), JSON.stringify(results.at(-1)) + "\n");
+            return;
+          }
           const problems = checkAbilities(abilities, c.isSpell);
-          const agrees = c.grammar ? res.parsed_output.unsupported.length === 0 && sameAbilities(abilities, c.grammar) : undefined;
-          r = { model, card, ok: true, stop: res.stop_reason, output: res.parsed_output, abilities, problems, agrees, usage, ms: Date.now() - t0 };
+          const agrees = c.grammar ? parsed.unsupported.length === 0 && sameAbilities(abilities, c.grammar) : undefined;
+          r = { model, card, ok: true, stop: res.stop_reason, output: parsed, abilities, problems, agrees, usage, ms: Date.now() - t0 };
         }
       } catch (e) {
         r = { model, card, ok: false, error: e instanceof Error ? `${e.name}: ${e.message}`.slice(0, 300) : String(e), ms: Date.now() - t0 };
       }
       results.push(r);
       appendFileSync(join(out, `${model}.jsonl`), JSON.stringify(r) + "\n");
+      // the same request error on every one of the first results: stop instead of sending the rest
+      if (results.length >= 5 && results.every((x) => x.error && !x.error.startsWith("invalid") && x.error === results[0]!.error)) {
+        console.error(`${model}: 最初の${results.length}件がすべて同じエラーのため中止: ${results[0]!.error}`);
+        abort = true;
+      }
       if (results.length % 20 === 0) console.log(`${model}: ${results.length}/${sample.length}`);
     });
+    if (abort) process.exit(1);
   }
   const report = buildReport(all, sample, db);
   writeFileSync(join(out, "report.md"), report.text);
@@ -372,4 +403,13 @@ if (/[\\/]llm[\\/]pilot\.(ts|js)$/.test(argv[1] ?? "")) {
     console.error(e);
     process.exit(1);
   });
+}
+
+/** The model is asked for bare JSON; tolerate a ```json fence or surrounding prose. */
+export function extractJson(text: string): string {
+  const fence = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
+  const t = fence ? fence[1]! : text;
+  const a = t.indexOf("{");
+  const b = t.lastIndexOf("}");
+  return a >= 0 && b > a ? t.slice(a, b + 1) : t;
 }

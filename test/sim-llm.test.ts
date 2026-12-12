@@ -58,7 +58,8 @@ describe("Phase 3b schema (no API calls)", () => {
     expect(() => zodOutputFormat(ConversionSchema)).not.toThrow();
     const sys = systemPrompt([{ name: "例", type: "呪文", lines: ["カードを１枚引く。"], abilities: [{ kind: "spell", effect: [{ op: "draw", n: 1 }] }] }]);
     expect(sys).toMatch(/最重要のルール/);
-    expect(sys).toMatch(/"op":"draw","n":1/);
+    expect(sys).toMatch(/"op":"draw"/);
+    expect(sys).toMatch(/"n":1/);
     expect(cardPrompt({ name: "X", type: "呪文", lines: ["a", "b"] })).toMatch(/1\. a\n2\. b/);
   });
 
