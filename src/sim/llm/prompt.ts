@@ -8,7 +8,7 @@ import { toOutputShape } from "./schema.js";
 
 export { toOutputShape };
 
-export const PROMPT_VERSION = "3b-pilot-3";
+export const PROMPT_VERSION = "3b-pilot-4";
 
 const INSTRUCTIONS = `あなたはデュエル・マスターズのカードの文を、対戦シミュレータが実行できる JSON に変換します。
 
@@ -46,7 +46,7 @@ G・ストライク=gStrike, EXライフ=exLife, チャージャー=charger, パ
 # 手順（steps）
 - select：対象を選んで変数 as に入れる。zone・owner と条件の欄（cardType, maxPower, minPower, maxCost, minCost, tapped, civs）、count=数（すべては -1）
   - owner：「相手の」=opponent、「自分の」=self、どちらでもない「クリーチャーを1体選び」=any
-  - 条件：パワーN以下=maxPower, パワーN以上=minPower, コストN以下=maxCost, タップしている=tapped:true, アンタップしている=tapped:false, 文明=civs
+  - 条件：パワーN以下=maxPower, パワーN以上=minPower, コストN以下=maxCost, タップしている=tapped:true, アンタップしている=tapped:false, 文明=civs（"光""水""闇""火""自然" の配列）
   - 「選んでもよい」「N体まで」= upTo:true。「見ないで選び」= random:true。相手が選ぶ（「相手は自身の…選び」）= chooser:"opponent"
 - 操作（target=select の変数、またはそのカード自身なら "self"）：破壊する=destroy、（持ち主の）手札に戻す=toHand、マナゾーンに置く=toMana、墓地に置く=toGraveyard、
   山札の下に置く=toDeckBottom、シールド化する=toShield、タップする=tap、アンタップする=untap

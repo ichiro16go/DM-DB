@@ -249,7 +249,7 @@ async function main() {
             appendFileSync(join(out, `${model}.jsonl`), JSON.stringify(results.at(-1)) + "\n");
             return;
           }
-          const problems = checkAbilities(abilities, c.isSpell);
+          const problems = checkAbilities(abilities, c.isSpell, parsed.unsupported.length > 0);
           const agrees = c.grammar ? parsed.unsupported.length === 0 && sameAbilities(abilities, c.grammar) : undefined;
           r = { model, card, ok: true, stop: res.stop_reason, output: parsed, abilities, problems, agrees, usage, ms: Date.now() - t0 };
         }
@@ -405,11 +405,24 @@ if (/[\\/]llm[\\/]pilot\.(ts|js)$/.test(argv[1] ?? "")) {
   });
 }
 
-/** The model is asked for bare JSON; tolerate a ```json fence or surrounding prose. */
+/**
+ * The model is asked for bare JSON; tolerate a ```json fence or surrounding prose. When it writes
+ * an answer and then a corrected one ("Wait, …"), the last complete object is taken.
+ */
 export function extractJson(text: string): string {
-  const fence = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
-  const t = fence ? fence[1]! : text;
-  const a = t.indexOf("{");
-  const b = t.lastIndexOf("}");
-  return a >= 0 && b > a ? t.slice(a, b + 1) : t;
+  const objects: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === "\\") i++;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"' && depth > 0) inString = true;
+    else if (ch === "{") {
+      if (depth++ === 0) start = i;
+    } else if (ch === "}" && depth > 0 && --depth === 0) objects.push(text.slice(start, i + 1));
+  }
+  return objects.at(-1) ?? text;
 }

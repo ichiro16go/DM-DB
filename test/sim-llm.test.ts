@@ -111,3 +111,11 @@ describe("Phase 3b schema (no API calls)", () => {
     expect(n).toBeGreaterThan(1000);
   });
 });
+
+describe("extractJson", () => {
+  it("takes the last complete object when the model corrects itself", async () => {
+    const { extractJson } = await import("../src/sim/llm/pilot.js");
+    const t = '{"abilities":[],"unsupported":["a}"]}\n\nWait, corrected:\n\n```json\n{"abilities":[{"kind":"shieldTrigger"}],"unsupported":["x \\" {"]}\n```';
+    expect(JSON.parse(extractJson(t))).toEqual({ abilities: [{ kind: "shieldTrigger" }], unsupported: ['x " {'] });
+  });
+});

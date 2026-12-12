@@ -315,7 +315,8 @@ export function toOutputShape(abilities: Ability[], unsupported: string[] = []):
 // ---------------------------------------------------------------- checks and comparison
 
 /** Problems the schema cannot catch: variables used before they are selected, etc. */
-export function checkAbilities(abilities: Ability[], isSpell: boolean): string[] {
+/** `someUnsupported`: lines were left out, so a spell may legitimately have no body. */
+export function checkAbilities(abilities: Ability[], isSpell: boolean, someUnsupported = false): string[] {
   const problems: string[] = [];
   const checkSteps = (steps: Step[], where: string) => {
     const vars = new Set<string>();
@@ -333,7 +334,7 @@ export function checkAbilities(abilities: Ability[], isSpell: boolean): string[]
       else a.effect.modes.forEach((m, i) => checkSteps(m, `${a.kind} モード${i + 1}`));
     }
   }
-  if (isSpell && !abilities.some((a) => a.kind === "spell")) problems.push("呪文なのに呪文の効果がない");
+  if (isSpell && !someUnsupported && !abilities.some((a) => a.kind === "spell")) problems.push("呪文なのに呪文の効果がない");
   return problems;
 }
 
