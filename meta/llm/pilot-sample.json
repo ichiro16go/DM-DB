@@ -1,0 +1,3983 @@
+{
+ "promptVersion": "3b-pilot-1",
+ "seed": 1,
+ "sample": [
+  {
+   "id": 6819,
+   "name": "パニッシュ・チャージャー",
+   "type": "呪文",
+   "lines": [
+    "相手は自身の手札を１枚選び、捨てる。",
+    "チャージャー（この呪文を唱えた後、墓地に置くかわりに自分のマナゾーンに置く）"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "discard",
+       "player": "opponent",
+       "n": 1,
+       "random": false
+      }
+     ]
+    },
+    {
+     "kind": "charger"
+    }
+   ]
+  },
+  {
+   "id": 2128,
+   "name": "蒼神龍リフレイン・アビス",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが破壊される時、墓地に置くかわりに自分の手札に戻す。",
+    "W・ブレイカー(このクリーチャーはシールドを２枚ブレイクする)"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "destroyedTo",
+     "zone": "hand"
+    },
+    {
+     "kind": "breaker",
+     "shields": 2
+    }
+   ]
+  },
+  {
+   "id": 9966,
+   "name": "おやすみブク郎",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "このクリーチャーがバトルゾーンに出た時、相手のパワー3000以下のクリーチャーを２体まで選び、持ち主のマナゾーンに置く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature",
+         "maxPower": 3000
+        }
+       },
+       "count": 2,
+       "upTo": true
+      },
+      {
+       "op": "toMana",
+       "target": "t1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 461,
+   "name": "ゼピメテウス",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー(相手クリーチャーが攻撃する時、このクリーチャーをタップして、その攻撃を阻止してもよい。その後、その相手クリーチャーとバトルする)",
+    "このクリーチャーは攻撃することができない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "any"
+    }
+   ]
+  },
+  {
+   "id": 9666,
+   "name": "瓶炎医 レバー",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーは攻撃できない。",
+    "このクリーチャーがバトルゾーンに出た時、相手は自身の手札を１枚選び、捨てる。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "any"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "discard",
+       "player": "opponent",
+       "n": 1,
+       "random": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 1066,
+   "name": "南風の貴公子ピュゼロ",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーは、可能であれば毎ターン攻撃する。",
+    "パワーアタッカー+1000（攻撃中、このクリーチャーのパワーは+1000される）"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "mustAttack"
+    },
+    {
+     "kind": "powerAttacker",
+     "plus": 1000
+    }
+   ]
+  },
+  {
+   "id": 10222,
+   "name": "オビーディ・クワキリ",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "このクリーチャーがバトルゾーンに出た時、自分の山札の上から１枚目をマナゾーンに置く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "manaFromDeck",
+       "n": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 9103,
+   "name": "父母の玉 パパラス＆ママラス",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーは、相手プレイヤーを攻撃できない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "player"
+    }
+   ]
+  },
+  {
+   "id": 10721,
+   "name": "波乗りサーファーBW",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "相手のクリーチャーを１体選び、持ち主の手札に戻す。",
+    "相手のクリーチャーを１体選ぶ。次の自分のターンのはじめまで、そのクリーチャーは攻撃もブロックもできない。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "toHand",
+       "target": "t1"
+      },
+      {
+       "op": "select",
+       "as": "t2",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "cannotAttack",
+       "target": "t2",
+       "until": "nextOwnTurn",
+       "alsoBlock": true
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 2191,
+   "name": "樹界の守護車 アイオン・ユピテル",
+   "type": "クリーチャー",
+   "lines": [
+    "マッハファイター（このクリーチャーは、出たターンの間、タップまたはアンタップしているクリーチャーを攻撃できる）",
+    "このクリーチャーは、相手プレイヤーを攻撃できない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "machFighter"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "player"
+    }
+   ]
+  },
+  {
+   "id": 8395,
+   "name": "電撃戦士ガード・ゲイナー",
+   "type": "クリーチャー",
+   "lines": [
+    "シールド・セイバー（自分のシールドがブレイクされる時、かわりにこのクリーチャーを破壊してもよい）"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldSaver"
+    }
+   ]
+  },
+  {
+   "id": 8656,
+   "name": "龍素記号St フラスコビーカ",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "ブロッカー（相手クリーチャーが攻撃する時、このクリーチャーをタップして、その攻撃を阻止してもよい。その後、その相手クリーチャーとバトルする）",
+    "このクリーチャーは攻撃することができない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "any"
+    }
+   ]
+  },
+  {
+   "id": 9448,
+   "name": "嵐撃の求道者ル・ライバ",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "このクリーチャーがバトルゾーンに出た時、クリーチャーを２体まで選び、タップする。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "any",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 2,
+       "upTo": true
+      },
+      {
+       "op": "tap",
+       "target": "t1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 10984,
+   "name": "冬の日スパイラル",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "相手のクリーチャーを１体選び、持ち主の手札に戻す。",
+    "自分のクリーチャーを１体手札に戻してもよい。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "toHand",
+       "target": "t1"
+      },
+      {
+       "op": "select",
+       "as": "t2",
+       "from": {
+        "zone": "battle",
+        "owner": "self",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "toHand",
+       "target": "t2",
+       "optional": true
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 9544,
+   "name": "泡星都市 バブラブル",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "相手のクリーチャーを２体まで選ぶ。次の自分のターンのはじめまで、そのクリーチャーは攻撃もブロックもできない。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 2,
+       "upTo": true
+      },
+      {
+       "op": "cannotAttack",
+       "target": "t1",
+       "until": "nextOwnTurn",
+       "alsoBlock": true
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 11027,
+   "name": "バイナラ童話",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "このクリーチャーは、相手プレイヤーを攻撃できない。",
+    "このクリーチャーが出た時、相手のクリーチャーを１体選んでもよい。その選んだクリーチャーとこのクリーチャーをバトルさせる。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "player"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1,
+       "upTo": true
+      },
+      {
+       "op": "battle",
+       "target": "t1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 9727,
+   "name": "ワ・タンポーポ・タンク",
+   "type": "クリーチャー",
+   "lines": [
+    "マッハファイター（このクリーチャーは、バトルゾーンに出たターンの間、タップまたはアンタップしているクリーチャーを攻撃できる）",
+    "このクリーチャーが破壊される時、墓地に置くかわりに自分のマナゾーンに置く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "machFighter"
+    },
+    {
+     "kind": "destroyedTo",
+     "zone": "mana"
+    }
+   ]
+  },
+  {
+   "id": 3301,
+   "name": "支配のオラクルジュエル",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー",
+    "相手のアンタップしているクリーチャーを１体選び、破壊する。",
+    "相手のクリーチャーをすべてタップする。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature",
+         "tapped": false
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "destroy",
+       "target": "t1"
+      },
+      {
+       "op": "select",
+       "as": "t2",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": "all"
+      },
+      {
+       "op": "tap",
+       "target": "t2"
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 5460,
+   "name": "フィスト・ドラグーン",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーをバトルゾーンに出した時、相手のパワー2000以下のクリーチャーを１体破壊してもよい。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature",
+         "maxPower": 2000
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "destroy",
+       "target": "t1",
+       "optional": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 11086,
+   "name": "神託少女コットン",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーは、相手プレイヤーを攻撃できない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "player"
+    }
+   ]
+  },
+  {
+   "id": 9472,
+   "name": "スチーム・ハエタタキ",
+   "type": "呪文",
+   "lines": [
+    "相手のパワー4000以下のクリーチャーを１体破壊する。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature",
+         "maxPower": 4000
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "destroy",
+       "target": "t1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 173,
+   "name": "磁力の使徒マグリス",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーをバトルゾーンに出した時、カードを１枚引いてもよい。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "draw",
+       "n": 1,
+       "optional": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 878,
+   "name": "電磁賢者シリオン",
+   "type": "クリーチャー",
+   "lines": [
+    "マナゾーンに置く時、このカードはタップして置く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "manaTapped"
+    }
+   ]
+  },
+  {
+   "id": 47,
+   "name": "ドラグライド",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーは、可能であれば毎ターン攻撃する。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "mustAttack"
+    }
+   ]
+  },
+  {
+   "id": 11853,
+   "name": "ルナ・ブルーダイナソー",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー(相手クリーチャーが攻撃する時、このクリーチャーをタップして、その攻撃を阻止してもよい。その後、その相手クリーチャーとバトルする)",
+    "このクリーチャーをバトルゾーンに出した時、カードを１枚引いてもよい。",
+    "このクリーチャーは攻撃することができない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "draw",
+       "n": 1,
+       "optional": true
+      }
+     ]
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "any"
+    }
+   ]
+  },
+  {
+   "id": 6815,
+   "name": "憤怒の悪魔龍 ガナルドナル",
+   "type": "クリーチャー",
+   "lines": [
+    "W・ブレイカー（このクリーチャーはシールドを２つブレイクする）",
+    "このクリーチャーがバトルゾーンに出た時、タップしているクリーチャーをすべて破壊する。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "breaker",
+     "shields": 2
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "any",
+        "filter": {
+         "type": "creature",
+         "tapped": true
+        }
+       },
+       "count": "all"
+      },
+      {
+       "op": "destroy",
+       "target": "t1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 9562,
+   "name": "マドウ・スクラム",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "相手のパワー5000以下のクリーチャーを１体選び、持ち主のマナゾーンに置く。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature",
+         "maxPower": 5000
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "toMana",
+       "target": "t1"
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 10362,
+   "name": "スパイシー・スパイラル",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "パワー4000以下のクリーチャーを２体まで選び、持ち主の手札に戻す。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "any",
+        "filter": {
+         "type": "creature",
+         "maxPower": 4000
+        }
+       },
+       "count": 2,
+       "upTo": true
+      },
+      {
+       "op": "toHand",
+       "target": "t1"
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 4622,
+   "name": "DAKITE-望竜姿16",
+   "type": "クリーチャー",
+   "lines": [
+    "ガードマン（このクリーチャーをタップして、相手クリーチャーの攻撃先を、自分の他のクリーチャーからこのクリーチャーに変更してもよい）",
+    "バトル中、このクリーチャーのパワーを+6000する。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "guardman"
+    },
+    {
+     "kind": "battlePower",
+     "plus": 6000
+    }
+   ]
+  },
+  {
+   "id": 9572,
+   "name": "凶鬼73号 バチチ",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "このクリーチャーがバトルゾーンに出た時、相手のアンタップしているクリーチャーを１体破壊する。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature",
+         "tapped": false
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "destroy",
+       "target": "t1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 7285,
+   "name": "溶岩コイル",
+   "type": "呪文",
+   "lines": [
+    "相手のパワー4000以下のクリーチャーを１体選び、持ち主の山札の一番下に置く。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature",
+         "maxPower": 4000
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "toDeckBottom",
+       "target": "t1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 1275,
+   "name": "無敵の咆哮(マイティ・シャウター)",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが破壊される時、墓地に置くかわりに自分のマナゾーンに置く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "destroyedTo",
+     "zone": "mana"
+    }
+   ]
+  },
+  {
+   "id": 10193,
+   "name": "肖像の図り 史駆",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーは、相手プレイヤーを攻撃できない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "player"
+    }
+   ]
+  },
+  {
+   "id": 879,
+   "name": "電影妖魔ドルメール",
+   "type": "クリーチャー",
+   "lines": [
+    "マナゾーンに置く時、このカードはタップして置く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "manaTapped"
+    }
+   ]
+  },
+  {
+   "id": 826,
+   "name": "ソル・チューブ",
+   "type": "呪文",
+   "lines": [
+    "バトルゾーンにある相手のクリーチャーを１体選び、タップする。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "tap",
+       "target": "t1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 7492,
+   "name": "御狐目 コンチ",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーは、相手プレイヤーを攻撃できない。",
+    "このクリーチャーがバトルゾーンに出た時、自分の山札の上から１枚目をマナゾーンに置く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "player"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "manaFromDeck",
+       "n": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 37,
+   "name": "一角魚",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーをバトルゾーンに出した時、バトルゾーンにあるクリーチャーを１体選び、持ち主の手札に戻してもよい。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "any",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "toHand",
+       "target": "t1",
+       "optional": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 8400,
+   "name": "アンカー・キャプテン",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "ブロッカー",
+    "このクリーチャーは攻撃することができない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "any"
+    }
+   ]
+  },
+  {
+   "id": 10758,
+   "name": "ゴースト・Re:タッチ",
+   "type": "呪文",
+   "lines": [
+    "{GS} G・ストライク（この呪文を自分のシールドゾーンから手札に加える時、相手に見せ、相手のクリーチャーを１体選んでもよい。このターン、そのクリーチャーは攻撃できない）",
+    "相手の手札を１枚見ないで選び、捨てさせる。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "discard",
+       "player": "opponent",
+       "n": 1,
+       "random": true
+      }
+     ]
+    },
+    {
+     "kind": "gStrike"
+    }
+   ]
+  },
+  {
+   "id": 11314,
+   "name": "クラッシャー・ベア子姫",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "このクリーチャーがバトルゾーンに出た時、相手のパワー2000以下のクリーチャーをすべて、持ち主のマナゾーンに置く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature",
+         "maxPower": 2000
+        }
+       },
+       "count": "all"
+      },
+      {
+       "op": "toMana",
+       "target": "t1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 10375,
+   "name": "アクア・オドッテミタ",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーがバトルゾーンに出た時、自分の山札の上から１枚目をマナゾーンに置く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "manaFromDeck",
+       "n": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 8536,
+   "name": "鰐電池 エレキテル",
+   "type": "クリーチャー",
+   "lines": [
+    "マナゾーンに置く時、このカードはタップして置く。",
+    "ガードマン（自分の他のクリーチャーが攻撃される時、このクリーチャーをタップしてもよい。そうした場合、攻撃クリーチャーはかわりにこのクリーチャーを攻撃する）",
+    "このクリーチャーが破壊される時、墓地に置くかわりに自分の手札に戻す。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "manaTapped"
+    },
+    {
+     "kind": "guardman"
+    },
+    {
+     "kind": "destroyedTo",
+     "zone": "hand"
+    }
+   ]
+  },
+  {
+   "id": 5677,
+   "name": "邪眼ローズ・アヴァクーム公",
+   "type": "クリーチャー",
+   "lines": [
+    "シールド・セイバー(自分のシールドがブレイクされる時、かわりにこのクリーチャーを破壊してもよい)"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldSaver"
+    }
+   ]
+  },
+  {
+   "id": 6172,
+   "name": "ルナ・フェザータワー",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーはブロックされない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "unblockable"
+    }
+   ]
+  },
+  {
+   "id": 5891,
+   "name": "ピュア・ランガ",
+   "type": "クリーチャー",
+   "lines": [
+    "自分のターンの終わりに、バトルゾーンにある自分のクリーチャーを１体アンタップする。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "triggered",
+     "when": "turnEnd",
+     "optional": false,
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "self",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "untap",
+       "target": "t1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 1737,
+   "name": "轟速 ザ・Re:ッド",
+   "type": "クリーチャー",
+   "lines": [
+    "{GS} G・ストライク（このクリーチャーを自分のシールドゾーンから手札に加える時、表向きにし、相手のクリーチャーを１体選んでもよい。このターン、そのクリーチャーは攻撃できない）",
+    "スピードアタッカー（このクリーチャーは召喚酔いしない）"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "gStrike"
+    },
+    {
+     "kind": "speedAttacker"
+    }
+   ]
+  },
+  {
+   "id": 131,
+   "name": "キング・オリオン",
+   "type": "クリーチャー",
+   "lines": [
+    "W(ダブル)・ブレイカー(シールドを攻撃したとき、このクリーチャーはシールドを２枚ブレイクする。)",
+    "このクリーチャーはブロックされない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "breaker",
+     "shields": 2
+    },
+    {
+     "kind": "unblockable"
+    }
+   ]
+  },
+  {
+   "id": 11270,
+   "name": "冥光連結 ピカガジラ",
+   "type": "クリーチャー",
+   "lines": [
+    "{GS} G・ストライク（このクリーチャーを自分のシールドゾーンから手札に加える時、相手に見せ、相手のクリーチャーを１体選んでもよい。このターン、そのクリーチャーは攻撃できない）",
+    "EXライフ（このクリーチャーを出す時、自分の山札の上から１枚目をシールド化する。このクリーチャーが離れる時、かわりにそのシールドを墓地に置く）",
+    "W・ブレイカー（このクリーチャーはシールドを２つブレイクする）",
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "gStrike"
+    },
+    {
+     "kind": "exLife"
+    },
+    {
+     "kind": "breaker",
+     "shields": 2
+    },
+    {
+     "kind": "blocker"
+    }
+   ]
+  },
+  {
+   "id": 1503,
+   "name": "タスクナイト・ムーブリッド",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー(相手クリーチャーが攻撃する時、このクリーチャーをタップして、その攻撃を阻止してもよい。その後、その相手クリーチャーとバトルする)",
+    "このクリーチャーは攻撃することができない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "any"
+    }
+   ]
+  },
+  {
+   "id": 138,
+   "name": "星海の精霊エーテル",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーはブロックされない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "unblockable"
+    }
+   ]
+  },
+  {
+   "id": 6974,
+   "name": "ゼンメツー・スクラッパー",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "相手のパワー2000以下のクリーチャーをすべて破壊する。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature",
+         "maxPower": 2000
+        }
+       },
+       "count": "all"
+      },
+      {
+       "op": "destroy",
+       "target": "t1"
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 4180,
+   "name": "知識の青 ブレインブルー",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このカードをシールドゾーンから手札に加える時、コストを支払わずにすぐ実行してもよい）",
+    "このクリーチャーが出た時、カードを１枚引く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "draw",
+       "n": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 99,
+   "name": "狩猟魚",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー(相手クリーチャーが攻撃するとき、このクリーチャーをタップして、その攻撃を阻止してよい。 そのあと、その相手クリーチャーとバトルする。)",
+    "このクリーチャーは攻撃することができない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "any"
+    }
+   ]
+  },
+  {
+   "id": 11104,
+   "name": "春眠妖精プラム",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが出た時、自分の山札の上から１枚目をマナゾーンに置く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "manaFromDeck",
+       "n": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 7071,
+   "name": "改造治療院",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "相手は自身の手札を１枚選び、捨てる。",
+    "クリーチャーを１体、自分の墓地から手札に戻す。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "discard",
+       "player": "opponent",
+       "n": 1,
+       "random": false
+      },
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "graveyard",
+        "owner": "self",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "toHand",
+       "target": "t1"
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 10854,
+   "name": "クリムゾン・Re:チャージャー",
+   "type": "呪文",
+   "lines": [
+    "{GS} G・ストライク（この呪文を自分のシールドゾーンから手札に加える時、相手に見せ、相手のクリーチャーを１体選んでもよい。このターン、そのクリーチャーは攻撃できない）",
+    "相手のパワー2000以下のクリーチャーを１体破壊する。",
+    "チャージャー（この呪文を唱えた後、墓地に置くかわりにマナゾーンに置く）"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature",
+         "maxPower": 2000
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "destroy",
+       "target": "t1"
+      }
+     ]
+    },
+    {
+     "kind": "gStrike"
+    },
+    {
+     "kind": "charger"
+    }
+   ]
+  },
+  {
+   "id": 2275,
+   "name": "霊黒接続 スピリガリア",
+   "type": "クリーチャー",
+   "lines": [
+    "EXライフ（このクリーチャーを出す時、自分の山札の上から１枚目をシールド化する。このクリーチャーが離れる時、かわりにそのシールドを墓地に置く）",
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "マッハファイター（このクリーチャーは、出たターンの間、タップまたはアンタップしているクリーチャーを攻撃できる）",
+    "スレイヤー（このクリーチャーがバトルする時、バトルの後、相手クリーチャーを破壊する）"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "exLife"
+    },
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "machFighter"
+    },
+    {
+     "kind": "slayer"
+    }
+   ]
+  },
+  {
+   "id": 8392,
+   "name": "霊騎バルボラ",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー（相手クリーチャーが攻撃する時、このクリーチャーをタップして、その攻撃を阻止してもよい。その後、その相手クリーチャーとバトルする）",
+    "このクリーチャーは、相手プレイヤーを攻撃できない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "player"
+    }
+   ]
+  },
+  {
+   "id": 9377,
+   "name": "カーム・クロウラー",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーは攻撃できない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "any"
+    }
+   ]
+  },
+  {
+   "id": 1121,
+   "name": "シェル・コルドロン",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー(このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい)",
+    "このクリーチャーは、相手プレイヤーを攻撃できない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "player"
+    }
+   ]
+  },
+  {
+   "id": 1260,
+   "name": "シャウト・コーン",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが破壊される時、墓地に置くかわりに自分のマナゾーンに置く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "destroyedTo",
+     "zone": "mana"
+    }
+   ]
+  },
+  {
+   "id": 2254,
+   "name": "閃光の守護者ホーリー",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー",
+    "ブロッカー",
+    "このクリーチャーが出た時、相手のクリーチャーをすべてタップする。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": "all"
+      },
+      {
+       "op": "tap",
+       "target": "t1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 10128,
+   "name": "スチームネオン・ストリート",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "相手のパワー3000以下のクリーチャーを１体破壊する。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature",
+         "maxPower": 3000
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "destroy",
+       "target": "t1"
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 6319,
+   "name": "堕呪 カージグリ",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー",
+    "相手のクリーチャーを１体選び、持ち主の手札に戻す。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "toHand",
+       "target": "t1"
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 3774,
+   "name": "アクア・ハンドガン",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーが破壊される時、墓地に置くかわりに手札に戻す。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "destroyedTo",
+     "zone": "hand"
+    }
+   ]
+  },
+  {
+   "id": 10197,
+   "name": "奇石 シロート",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーは、相手プレイヤーを攻撃できない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "player"
+    }
+   ]
+  },
+  {
+   "id": 3370,
+   "name": "エメラルド・クーラー",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが出た時、カードを１枚引く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "draw",
+       "n": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 6104,
+   "name": "ガード・グリップ",
+   "type": "呪文",
+   "lines": [
+    "カードを１枚引く。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "draw",
+       "n": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 3042,
+   "name": "AQventure",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーが出た時、相手のクリーチャーを１体選び、持ち主の手札に戻す。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "toHand",
+       "target": "t1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 3416,
+   "name": "ボルシャック・大河・ルピア",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー",
+    "このクリーチャーが出た時、次のうちいずれか１つを選ぶ。",
+    "▶相手のパワー3000以下のクリーチャーをすべて破壊する。",
+    "▶相手のクリーチャーを１体選び、持ち主のマナゾーンに置く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": {
+      "chooseModes": 1,
+      "modes": [
+       [
+        {
+         "op": "select",
+         "as": "t1",
+         "from": {
+          "zone": "battle",
+          "owner": "opponent",
+          "filter": {
+           "type": "creature",
+           "maxPower": 3000
+          }
+         },
+         "count": "all"
+        },
+        {
+         "op": "destroy",
+         "target": "t1"
+        }
+       ],
+       [
+        {
+         "op": "select",
+         "as": "t2",
+         "from": {
+          "zone": "battle",
+          "owner": "opponent",
+          "filter": {
+           "type": "creature"
+          }
+         },
+         "count": 1
+        },
+        {
+         "op": "toMana",
+         "target": "t2"
+        }
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": 8654,
+   "name": "蒼天の翼 ラウ",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー（相手クリーチャーが攻撃する時、このクリーチャーをタップして、その攻撃を阻止してもよい。その後、その相手クリーチャーとバトルする）",
+    "このクリーチャーは、相手プレイヤーを攻撃できない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "player"
+    }
+   ]
+  },
+  {
+   "id": 2040,
+   "name": "冷好の妖精",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "このクリーチャーが出た時、自分の山札の上から１枚目をマナゾーンに置く。",
+    "このクリーチャーが破壊される時、墓地に置くかわりにマナゾーンに置く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "manaFromDeck",
+       "n": 1
+      }
+     ]
+    },
+    {
+     "kind": "destroyedTo",
+     "zone": "mana"
+    }
+   ]
+  },
+  {
+   "id": 823,
+   "name": "粛清者イングベルト",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー(相手クリーチャーが攻撃する時、このクリーチャーをタップして、その攻撃を阻止してもよい。その後、その相手クリーチャーとバトルする)",
+    "このクリーチャーは、相手プレイヤーを攻撃できない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "player"
+    }
+   ]
+  },
+  {
+   "id": 69,
+   "name": "サイバー・ブレイン",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（このカードを自分のシールドゾーンから手札に加える時、コストを支払わずにすぐ実行してもよい）",
+    "カードを３枚まで引く。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "draw",
+       "n": 3,
+       "optional": true
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 8673,
+   "name": "二等爆兵 キルケラン",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーをバトルゾーンに出した時、相手のパワー2000以下のクリーチャーを１体破壊する。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature",
+         "maxPower": 2000
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "destroy",
+       "target": "t1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 2047,
+   "name": "眺望の守護者 アル・ブ・ダビ",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーは、相手プレイヤーを攻撃できない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "player"
+    }
+   ]
+  },
+  {
+   "id": 1048,
+   "name": "ローザ・ロッサ",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー(相手クリーチャーが攻撃する時、このクリーチャーをタップして、その攻撃を阻止してもよい。その後、その相手クリーチャーとバトルする)",
+    "このクリーチャーは攻撃することができない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "any"
+    }
+   ]
+  },
+  {
+   "id": 8072,
+   "name": "希望の守り手クラップ",
+   "type": "クリーチャー",
+   "lines": [
+    "マナゾーンに置く時、このカードはタップして置く。",
+    "スピードアタッカー(このクリーチャーは召喚酔いしない)"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "manaTapped"
+    },
+    {
+     "kind": "speedAttacker"
+    }
+   ]
+  },
+  {
+   "id": 6789,
+   "name": "ヴァルハラ・マジック",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "バトルゾーンにある相手のクリーチャーを１体選び、タップする。",
+    "カードを１枚引く。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "tap",
+       "target": "t1"
+      },
+      {
+       "op": "draw",
+       "n": 1
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 8469,
+   "name": "王機の神兵 ヴォルビック",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー（相手クリーチャーが攻撃する時、このクリーチャーをタップして、その攻撃を阻止してもよい。その後、その相手クリーチャーとバトルする）",
+    "このクリーチャーは攻撃することができない。",
+    "このクリーチャーをバトルゾーンに出した時、バトルゾーンにあるクリーチャーを１体選び、持ち主の手札に戻してもよい。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "any"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "any",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "toHand",
+       "target": "t1",
+       "optional": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 4314,
+   "name": "時を戻す水時計",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（このカードをシールドゾーンから手札に加える時、コストを支払わずにすぐ実行してもよい）",
+    "相手のパワー3000以下のクリーチャーを１体選び、持ち主の手札に戻す。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature",
+         "maxPower": 3000
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "toHand",
+       "target": "t1"
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 3280,
+   "name": "ガールズ・ジャーニー",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（このカードをシールドゾーンから手札に加える時、コストを支払わずにすぐ実行してもよい）",
+    "カードを３枚引く。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "draw",
+       "n": 3
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 9715,
+   "name": "貝獣 ホシカラ",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーは攻撃できない。",
+    "このクリーチャーがバトルゾーンに出た時、呪文を１枚、自分の墓地から手札に戻す。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "any"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "graveyard",
+        "owner": "self",
+        "filter": {
+         "type": "spell"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "toHand",
+       "target": "t1"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 10373,
+   "name": "1、2、3、チームボンバーイェー！",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "相手のパワー6000以下のクリーチャーを１体破壊する。",
+    "相手のクリーチャーをすべてタップする。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature",
+         "maxPower": 6000
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "destroy",
+       "target": "t1"
+      },
+      {
+       "op": "select",
+       "as": "t2",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": "all"
+      },
+      {
+       "op": "tap",
+       "target": "t2"
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 8326,
+   "name": "片角の乱れ桜",
+   "type": "クリーチャー",
+   "lines": [
+    "ガードマン(自分の他のクリーチャーが攻撃される時、このクリーチャーをタップしてもよい。そうした場合、攻撃クリーチャーはかわりにこのクリーチャーを攻撃する)",
+    "このクリーチャーが破壊される時、墓地に置くかわりに自分のマナゾーンに置く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "guardman"
+    },
+    {
+     "kind": "destroyedTo",
+     "zone": "mana"
+    }
+   ]
+  },
+  {
+   "id": 8782,
+   "name": "超級の面 ゴメス",
+   "type": "クリーチャー",
+   "lines": [
+    "ガードマン（自分の他のクリーチャーが攻撃される時、このクリーチャーをタップしてもよい。そうした場合、攻撃クリーチャーはかわりにこのクリーチャーを攻撃する）",
+    "このクリーチャーは、相手プレイヤーを攻撃できない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "guardman"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "player"
+    }
+   ]
+  },
+  {
+   "id": 10929,
+   "name": "禁断の遺跡",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "相手のクリーチャーを１体選ぶ。次の自分のターンのはじめまで、そのクリーチャーは攻撃もブロックもできない。",
+    "カードを１枚引く。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "cannotAttack",
+       "target": "t1",
+       "until": "nextOwnTurn",
+       "alsoBlock": true
+      },
+      {
+       "op": "draw",
+       "n": 1
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 520,
+   "name": "スパイラル・チャージャー",
+   "type": "呪文",
+   "lines": [
+    "バトルゾーンにあるクリーチャーを１体選び、持ち主の手札に戻す。",
+    "チャージャー(この呪文を唱えた後、墓地に置くかわりに自分のマナゾーンに置く)"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "any",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "toHand",
+       "target": "t1"
+      }
+     ]
+    },
+    {
+     "kind": "charger"
+    }
+   ]
+  },
+  {
+   "id": 10714,
+   "name": "浄黒接続 ウルガーン",
+   "type": "クリーチャー",
+   "lines": [
+    "EXライフ（このクリーチャーを出す時、自分の山札の上から１枚目をシールド化する。このクリーチャーが離れる時、かわりにそのシールドを墓地に置く）",
+    "W・ブレイカー（このクリーチャーはシールドを２つブレイクする）",
+    "自分のターンの終わりに、このクリーチャーをアンタップする。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "exLife"
+    },
+    {
+     "kind": "breaker",
+     "shields": 2
+    },
+    {
+     "kind": "triggered",
+     "when": "turnEnd",
+     "optional": false,
+     "effect": [
+      {
+       "op": "untap",
+       "target": "self"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 2946,
+   "name": "刀走！アライフvs.マープル",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーが破壊された時、カードを１枚引く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "triggered",
+     "when": "destroyed",
+     "optional": false,
+     "effect": [
+      {
+       "op": "draw",
+       "n": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 8077,
+   "name": "希望の守り手ペッパー",
+   "type": "クリーチャー",
+   "lines": [
+    "マナゾーンに置く時、このカードはタップして置く。",
+    "S・トリガー(このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい)"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "manaTapped"
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 6399,
+   "name": "ナチュラトゥルー・トラップ",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "相手のクリーチャーを１体選び、持ち主のマナゾーンに置く。",
+    "カードを１枚引く。"
+   ],
+   "isSpell": true,
+   "grammar": [
+    {
+     "kind": "spell",
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "opponent",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "toMana",
+       "target": "t1"
+      },
+      {
+       "op": "draw",
+       "n": 1
+      }
+     ]
+    },
+    {
+     "kind": "shieldTrigger"
+    }
+   ]
+  },
+  {
+   "id": 6756,
+   "name": "真実の名 アカデミアン",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーをバトルゾーンに出した時、バトルゾーンにあるクリーチャーを１体選び、持ち主の手札に戻してもよい。",
+    "W・ブレイカー（このクリーチャーはシールドを２枚ブレイクする）"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "select",
+       "as": "t1",
+       "from": {
+        "zone": "battle",
+        "owner": "any",
+        "filter": {
+         "type": "creature"
+        }
+       },
+       "count": 1
+      },
+      {
+       "op": "toHand",
+       "target": "t1",
+       "optional": true
+      }
+     ]
+    },
+    {
+     "kind": "breaker",
+     "shields": 2
+    }
+   ]
+  },
+  {
+   "id": 296,
+   "name": "鎮圧の使徒サリエス",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー(相手クリーチャーが攻撃する時、このクリーチャーをタップして、その攻撃を阻止してもよい。その後、その相手クリーチャーとバトルする)",
+    "このクリーチャーは、相手プレイヤーを攻撃できない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "blocker"
+    },
+    {
+     "kind": "cannotAttack",
+     "target": "player"
+    }
+   ]
+  },
+  {
+   "id": 1352,
+   "name": "アクア・ホーリー",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーはブロックされない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "unblockable"
+    }
+   ]
+  },
+  {
+   "id": 9745,
+   "name": "堕魔 グリディナ",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが破壊された時、カードを１枚引く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "triggered",
+     "when": "destroyed",
+     "optional": false,
+     "effect": [
+      {
+       "op": "draw",
+       "n": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 10209,
+   "name": "凶鬼55号 ジュジュ",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが破壊された時、カードを２枚引く。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "triggered",
+     "when": "destroyed",
+     "optional": false,
+     "effect": [
+      {
+       "op": "draw",
+       "n": 2
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 4787,
+   "name": "封魔ハリセンモン",
+   "type": "クリーチャー",
+   "lines": [
+    "マナゾーンに置く時、このカードはタップして置く。",
+    "このクリーチャーはブロックされない。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "manaTapped"
+    },
+    {
+     "kind": "unblockable"
+    }
+   ]
+  },
+  {
+   "id": 3045,
+   "name": "ロコモクサス-S8",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "このクリーチャーが出た時、相手の手札を１枚見ないで選び、捨てさせる。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "discard",
+       "player": "opponent",
+       "n": 1,
+       "random": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 872,
+   "name": "ギガバルザ",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー(このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい)",
+    "このクリーチャーをバトルゾーンに出した時、相手の手札を１枚見ないで選び、捨てさせる。"
+   ],
+   "isSpell": false,
+   "grammar": [
+    {
+     "kind": "shieldTrigger"
+    },
+    {
+     "kind": "triggered",
+     "when": "enter",
+     "optional": false,
+     "effect": [
+      {
+       "op": "discard",
+       "player": "opponent",
+       "n": 1,
+       "random": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 9218,
+   "name": "幸弓の精霊龍 ペガサレム",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "このクリーチャーがバトルゾーンに出た時、自分の山札の上から１枚目を裏向きのまま、新しいシールドとして自分のシールドゾーンに置く。次の自分のターンのはじめに、自分のシールドを１つ、手札に加える。ただし、その「S・トリガー」は使えない。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 3289,
+   "name": "偽りの希望 修羅丸「終斗」",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー",
+    "スレイヤー",
+    "W・ブレイカー",
+    "各ターン、はじめて相手のクリーチャーが出る時、そのクリーチャーはタップして出る。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 10136,
+   "name": "大審絆官 イマムーグ",
+   "type": "クリーチャー",
+   "lines": [
+    "シンパシー：クリーチャー（このクリーチャーを召喚する時支払うコストは、バトルゾーンにある自分のクリーチャー１体につき１少なくなる。ただしコストは０以下にならない）",
+    "T・ブレイカー",
+    "自分のタップしているクリーチャーを１体アンタップして、相手クリーチャーの攻撃先をそのクリーチャーまたは自分のタップしているクリーチャーに変更してもよい。",
+    "バトルゾーンに自分のクリーチャーが５体以上あれば、自分のクリーチャーがバトルゾーンから墓地以外のゾーンに置かれる時、かわりにバトルゾーンにとどまる。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 1866,
+   "name": "漆黒の深淵 ジャシン帝",
+   "type": "タマシード/クリーチャー",
+   "lines": [
+    "W・ブレイカー",
+    "このタマシードが出た時、自分の山札の上から１枚を墓地に置く。その後、自分の墓地にあるカードの枚数以下のコストの相手の、クリーチャー１体またはタマシードを１枚選び、破壊する。",
+    "自分の、闇のクリーチャーまたは闇のタマシードが合計４つ以上なければ、バトルゾーンにあるこのタマシードはクリーチャーとして扱わない。",
+    "このクリーチャーが攻撃する時、コスト６以下の進化ではないクリーチャーを１体、自分の墓地から出してもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 708,
+   "name": "エコロバルーン・ビートル",
+   "type": "クリーチャー",
+   "lines": [
+    "自分のクリーチャーが攻撃された時、自分の手札を１枚捨ててもよい。そうした場合、そのターンの終わりまで、そのクリーチャーのパワーは+3000される。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 970,
+   "name": "ウェーブ・クロウラー",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーをバトルゾーンに出した時、相手はバトルゾーンにある自分自身のクリーチャーを１体選び、持ち主の手札に戻してもよい。そうした場合、このクリーチャーを自分の手札に戻す。",
+    "W・ブレイカー"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 9159,
+   "name": "爆G シチリア",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "このクリーチャーがバトルゾーンに出た時、自分のクリーチャーと相手のクリーチャーを１体ずつ選んでもよい。その選んだクリーチャー２体をバトルさせる。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 2596,
+   "name": "驚異的終斗 アレキサンドライト",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが出た時、自分の山札の上から１枚目をシールド化し、その後、カードを１枚引く。",
+    "各ターンの終わりに、このターン、自分のシールドゾーンにカードが置かれていれば、自分のマナゾーンにあるカードを１枚、裏向きにしてもよい。（マナゾーンにある裏向きのカードは、マナの数字が１の無色カードとして扱う。その持ち主はそれをいつでも見てもよい）"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 8490,
+   "name": "悪魔右神メタモルフォーゼ",
+   "type": "クリーチャー",
+   "lines": [
+    "相手のクリーチャーが破壊された時、クリーチャーを１体、自分の墓地から手札に戻してもよい。",
+    "W・ブレイカー",
+    "右G・リンク",
+    "このクリーチャーがゴッドとリンクした時、自分の山札の上から２枚を墓地に置いてもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 9360,
+   "name": "凶鬼33号 ブスート",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが自分の手札から出た時、他のクリーチャーを１体選び、破壊してもよい。そうしたら、そのクリーチャーの持ち主は、それと同じ名前のクリーチャーを１体、自身の墓地から出す。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 8374,
+   "name": "グロリアス・タクティクス",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "このターン、自分のクリーチャーはすべてのバトルに勝つ。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 2337,
+   "name": "「雷光の聖騎士」",
+   "type": "クリーチャー",
+   "lines": [
+    "ギャラクシールド [lw04]",
+    "自分のターンのはじめに、このクリーチャーが表向きで自分のシールドゾーンにあれば、コストを支払ったものとして召喚する。",
+    "W・ブレイカー",
+    "このクリーチャーが出た時、相手のクリーチャーを１体選び、シールド化する。",
+    "このクリーチャーがバトルゾーンまたは表向きで自分のシールドゾーンにあれば、自分のシールドがブレイクされる時、かわりに自分の手札を１枚捨ててもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 49,
+   "name": "銃神兵ディオライオス",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーをバトルゾーンに出した時、自分のクリーチャーを１体破壊する。その後、相手は自身のクリーチャーを１体選び、破壊する。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 9105,
+   "name": "不死の翼 フェニクル",
+   "type": "クリーチャー",
+   "lines": [
+    "マナ武装 ３―このクリーチャーが破壊される時、自分のマナゾーンに光のカードが３枚以上あれば、かわりにこのクリーチャーを裏向きにし、新しいシールドとして自分のシールドゾーンに加えてもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 3910,
+   "name": "暴淵 ボップ＝ギャラップ",
+   "type": "クリーチャー",
+   "lines": [
+    "ハイパーエナジー（このクリーチャーを召喚する時、コストが異なる自分のクリーチャーを好きな数タップしてもよい。こうしてタップしたクリーチャー１体につき、このクリーチャーの召喚コストを２少なくする。ただし、コストは０以下にはならない）",
+    "W・ブレイカー（このクリーチャーはシールドを２つブレイクする）",
+    "このクリーチャーが出た時、相手のクリーチャーを１体選び、破壊する。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 4573,
+   "name": "センメン＝メンダーソン",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが出た時、水のクリーチャーと火のクリーチャーを最大１体ずつ、自分の墓地から手札に戻してもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 2949,
+   "name": "曲輪！ンプスvs.ブルトゥーラ",
+   "type": "クリーチャー",
+   "lines": [
+    "エスケープ（このクリーチャーが破壊される時、墓地に置くかわりに自分のシールドを１つ手札に加えてもよい。ただし、その「S・トリガー」は使えない）"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 8026,
+   "name": "超次元の手ブルー・グリーンホール",
+   "type": "呪文",
+   "lines": [
+    "マナゾーンに置く時、このカードはタップして置く。",
+    "このターン、バトルゾーンにある自分のクリーチャー１体のパワーは、自分の手札１枚につき+1000される。",
+    "コスト５以下のサイキック・クリーチャーを１体、自分の超次元ゾーンからバトルゾーンに出す。（ゲーム開始時、サイキック・クリーチャーは山札には含めず、自身の超次元ゾーンに置き、バトルゾーン以外のゾーンに行った場合、そこに戻す）"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 2555,
+   "name": "ミラクルとミステリーの扉",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー （この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "自分の山札の上から４枚を表向きにする。その中から進化ではないクリーチャーを１体、相手に選ばせる。そのクリーチャーを出し、残りを好きな順序で山札の下に置く。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 6917,
+   "name": "宿命のドギラゴン銀刃",
+   "type": "クリーチャー",
+   "lines": [
+    "マナゾーンに置く時、このカードはタップして置く。",
+    "革命チェンジ：火または自然のドラゴン（自分の火または自然のドラゴンが攻撃する時、そのクリーチャーと手札にあるこのクリーチャーを入れ替えてもよい）",
+    "W・ブレイカー",
+    "このクリーチャーがバトルゾーンに出た時、ドギラゴン・ガチャを３度回す。回すたびに、その能力を使う。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 6535,
+   "name": "終断Δ ドルハカバ",
+   "type": "クリーチャー",
+   "lines": [
+    "スピードアタッカー（このクリーチャーは召喚酔いしない）",
+    "バトルゾーンに自分のフィールドがあれば、このクリーチャーを自分の墓地から召喚してもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 11784,
+   "name": "切札 ~魂の物語~",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが出た時、DUEL MASTERS CARD CHRONICLEを見ないで開き、見ないままどちらかのページを選んでもよい。その後、そのページに載っているクリーチャー・カードを１枚選ぶ。このクリーチャーは、バトルゾーンを離れるまで、そのクリーチャーになる。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 519,
+   "name": "キュリアス・アイ",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが攻撃するとき、相手のシールドを１枚見てもよい。その後、そのシールドを元の場所に戻す。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 5004,
+   "name": "ペダンティック・ライフ",
+   "type": "呪文",
+   "lines": [
+    "この呪文を[nn03]支払って唱えてもよい。そうしたら、相手は自身の山札の上から１枚をタップしてマナゾーンに置いてもよい。",
+    "自分の山札の上から２枚をタップしてマナゾーンに置く。その後、カードを１枚、自分のマナゾーンから手札に戻してもよい。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 6976,
+   "name": "ホップ・チュリス",
+   "type": "クリーチャー",
+   "lines": [
+    "このターン、他のクリーチャーが攻撃していなければ、このクリーチャーは攻撃できない。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 7320,
+   "name": "AND・スパーク",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（このカードをシールドゾーンから手札に加える時、コストを支払わずにすぐ実行してもよい）",
+    "自分のシールドが２つ以下なら、相手のクリーチャーをすべてタップする。",
+    "自分の山札の上から１枚をシールド化する。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 4089,
+   "name": "トテントン&ボントボ",
+   "type": "クリーチャー",
+   "lines": [
+    "T・ブレイカー（このクリーチャーはシールドを３つブレイクする）",
+    "このクリーチャーが出た時、自分の山札の上から２枚をタップしてマナゾーンに置く。その後、カードを１枚、自分のマナゾーンから手札に戻す。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 846,
+   "name": "憎悪と怒りの獄門",
+   "type": "呪文",
+   "lines": [
+    "相手のシールドが自分のより多ければ、この呪文を唱えることができる。",
+    "自分のシールドと同じ数のシールドを、相手は自身のシールドゾーンから選ぶ。相手は残りのシールドを手札に加える。（相手は、こうして手札に加えたシールドカードの「S・トリガー」を使える）"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 1556,
+   "name": "霊騎ソール・デナン",
+   "type": "クリーチャー",
+   "lines": [
+    "自分の光の呪文を唱える時、カードを１枚引いてもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 6213,
+   "name": "サイバー・ハンド",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー(この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい)",
+    "バトルゾーンにある相手のタップされていないクリーチャーを１体選ぶ。相手はそのクリーチャーを自身の山札に加えてシャッフルする。その後、相手はカードを１枚引いてもよい。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 4998,
+   "name": "名も無き闇",
+   "type": "呪文",
+   "lines": [
+    "スーパー・S・トリガー（このカードを自分のシールドゾーンから手札に加える時、コストを支払わずにすぐ実行してもよい。その時自分のシールドが１つもなければ、このカードに{xB}能力を与 える）",
+    "相手のクリーチャーを１体選ぶ。このターン、そのクリーチャーのパワーを−12000する。（パワーが０以下のクリーチャーは破壊される）",
+    "{xB} 相手は自身の手札をすべて捨てる。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 8362,
+   "name": "紅き血の テスタ・ロッサ",
+   "type": "クリーチャー",
+   "lines": [
+    "自分の他のクリーチャーがどこからでも墓地に置かれた時、そのターン、このクリーチャーは「パワーアタッカー+5000」と「W・ブレイカー」を得る。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 7537,
+   "name": "轟壊！切札MAX",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー",
+    "次の中から１回選ぶ。自分のクリーチャーの中に火と自然があれば、両方選んでもよい。",
+    "▶コストの合計が６以下になるように、相手のクリーチャーを２体まで選び、破壊する。",
+    "▶火または自然の、コスト５以下のクリーチャーを１体、自分のマナゾーンから出す。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 5380,
+   "name": "爆龍羅王 ゴリナボルト",
+   "type": "クリーチャー",
+   "lines": [
+    "シンパシー：自分のクリーチャー",
+    "EXライフ",
+    "スピードアタッカー",
+    "W・ブレイカー",
+    "スーパーガードマン（自分の他のクリーチャーがバトルする時、かわりにこのクリーチャーをタップしてバトルさせてもよい）",
+    "各ターン、このクリーチャーがはじめて攻撃する時、このクリーチャーをアンタップする。",
+    "自分のクリーチャーが攻撃する時、カードを１枚引いてもよい。その後、攻撃しているクリーチャーよりコストが小さいクリーチャーを１体、自分の手札から出してもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 11717,
+   "name": "D2V ヴェンデッタ",
+   "type": "クリーチャー",
+   "lines": [
+    "マナゾーンに置く時、このカードはタップして置く。",
+    "W・ブレイカー（このクリーチャーはシールドを２つブレイクする）",
+    "各ターン、このクリーチャーがはじめて攻撃する時、自分のD２フィールドがバトルゾーンにあれば、攻撃の後、このクリーチャーをアンタップする。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 7624,
+   "name": "ドギラゴン・ファイアー",
+   "type": "呪文",
+   "lines": [
+    "相手のパワー14000以下のクリーチャーをすべて破壊する。",
+    "次の自分のターンのはじめまで、自分はゲームに負けず、相手は勝たない。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 8011,
+   "name": "剛勇秘宝ライチ・デスサンデー",
+   "type": "クリーチャー",
+   "lines": [
+    "マナゾーンに置く時、このカードはタップして置く。",
+    "スレイヤー（このクリーチャーがバトルする時、バトルの後、相手クリーチャーを破壊する）",
+    "このクリーチャーが破壊される時、墓地に置くかわりにマナゾーンに置いてもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 1479,
+   "name": "囚われのパコネコ",
+   "type": "クリーチャー",
+   "lines": [
+    "バトルゾーンにある自分の他のドリームメイトすべてのパワーは+1000される。",
+    "このクリーチャーがバトルを始める時、バトルゾーンにある自分の他のドリームメイトをかわりにバトルさせてもよい。",
+    "相手がバトルゾーンにあるクリーチャーを選ぶ時、バトルゾーンに自分のビークル・ビーが１体でもあれば、相手はこのクリーチャーを選ぶことはできない。(ただし、このクリーチャーを攻撃またはブロックしてもよい)"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 7478,
+   "name": "機械を絡繰るケムリ",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーは攻撃できない。",
+    "自分のターンの終わりに、自分の山札の上から１枚目を墓地に置く。それがクリーチャーなら、カードを１枚引く。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 2181,
+   "name": "鬼ヶ羅刹 ジャオウガ",
+   "type": "クリーチャー",
+   "lines": [
+    "{GS} G・ストライク（このクリーチャーを自分のシールドゾーンから手札に加える時、相手に見せ、相手のクリーチャーを１体選んでもよい。このターン、そのクリーチャーは攻撃できない）",
+    "鬼タイム：自分と相手のシールドの数が合計６つ以下で、自分のマナゾーンに闇のカードと火のカードがそれぞれ１枚以上あり、バトルゾーンに自分の《鬼ヶ羅刹 ジャオウガ》がなければ、このクリーチャーをコストを支払わずに召喚してもよい。",
+    "スピードアタッカー",
+    "W・ブレイカー"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 2810,
+   "name": "死神XENARCH・ハンド",
+   "type": "呪文",
+   "lines": [
+    "{STP} S・トリガー・プラス（この呪文を自分のシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい。それが相手のターンで、そのターン中に自分のシールドが２つ以上ブレイクされていれば、この呪文に{x+}能力を与える）",
+    "相手のクリーチャーを１体選び、破壊する。",
+    "{x+}このターン中に出た相手のクリーチャーをすべて破壊する。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 4473,
+   "name": "次元戴冠プリンプリン",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが出た時、自分の山札の上から１枚を見る。それがクリーチャー、デュエリスト、または名前に《ホール》とあるカードなら、表向きにし、手札に加えてもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 1781,
+   "name": "神徒 メイプル-１",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが出た時、相手の手札を見て１枚選び、捨てさせる。",
+    "ササゲール１（ディスペクターを召喚する時、コストを１少なくしてもよい。そうしたら、このクリーチャーを破壊する。そのディスペクターのコストは０以下にはならない）"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 9962,
+   "name": "クサーリ戦車 ナゲット",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーがアンタップした時、相手のシールドを１つブレイクする。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 3071,
+   "name": "“罰怒“ブランド",
+   "type": "クリーチャー",
+   "lines": [
+    "マスターB・A・D（このクリーチャーを、コストを２少なくし、さらに、このターンに召喚した自分の他の火のクリーチャー１体につき追加で２少なくして召喚してもよい。そうしたら、このターンの終わりに自分のクリーチャーを１体破壊する。ただし、このクリーチャーのコストは０以下にはならない）",
+    "W・ブレイカー（このクリーチャーはシールドを２つブレイクする）",
+    "自分の火のクリーチャーすべてに「スピードアタッカー」を与える。（「スピードアタッカー」を持つクリーチャーは召喚酔いしない）"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 1002,
+   "name": "スナイプ・バグ",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが破壊された時、カードを１枚、自分のマナゾーンから自分の手札に戻す。その後、自分の山札の上から１枚目を自分のマナゾーンに置く。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 169,
+   "name": "バースト・ショット",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー(この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい)",
+    "パワー 2000以下のクリーチャーをすべて破壊する。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 1695,
+   "name": "神豚 ブータンPOP",
+   "type": "エグザイル・クリーチャー",
+   "lines": [
+    "このクリーチャーが攻撃する時、自分の山札の上から３枚を見てもよい。そうしたら、そのうちの１枚を自分の手札に加え、残りを墓地に置く。",
+    "ドロン・ゴー：このクリーチャーが破壊された時、名前に《神豚》とあるエグザイル・クリーチャーを１体、自分の手札から出してもよい。",
+    "自分の他の、名前に《神》（ルビ：シェン）とあるエグザイル・クリーチャーを出すことはできない。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 10142,
+   "name": "エモG",
+   "type": "クリーチャー",
+   "lines": [
+    "W・ブレイカー",
+    "このクリーチャーがバトルゾーンに出た時、または自分のターンのはじめに、GR召喚する。（GR召喚：自分の超GRの上から１枚目を、コストを支払ったものとして召喚する）",
+    "自分のGRクリーチャーすべてに「スピードアタッカー」を与える。",
+    "自分のGRではないクリーチャーすべてに「ガードマン」を与える。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 10904,
+   "name": "歪悪接続 ヨー・バルディ",
+   "type": "クリーチャー",
+   "lines": [
+    "EXライフ（このクリーチャーを出す時、自分の山札の上から１枚目をシールド化する。このクリーチャーが離れる時、かわりにそのシールドを墓地に置く）",
+    "W・ブレイカー（このクリーチャーはシールドを２つブレイクする）",
+    "このクリーチャーが出た時、ディスタスを１体、自分のマナゾーンから出してもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 2098,
+   "name": "ハンマ＝ダンマ",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このカードをシールドゾーンから手札に加える時、コストを支払わずにすぐ実行してもよい）",
+    "このクリーチャーが出た時、自分の山札の上から３枚を墓地に置いてもよい。その後、自分の墓地にあるカードの枚数よりコストが小さい相手のクリーチャーを１体選び、破壊する。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 2981,
+   "name": "氷柱と炎弧の決断",
+   "type": "呪文",
+   "lines": [
+    "自分の墓地に呪文が２枚以上あれば、自分のシールドゾーンにあるこの呪文に「S・トリガー」を与える。",
+    "次の中から２回選ぶ。同じものを選んでもよい。",
+    "▶相手のクリーチャーを１体選ぶ。次の自分のターンのはじめまで、そのクリーチャーは攻撃もブロックもできない。",
+    "▶自分の手札を１枚捨て、カードを２枚引く。",
+    "▶コスト２以下のエレメントを１つ、自分の手札から出す。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 1700,
+   "name": "アクア鳥人 ロココ",
+   "type": "クリーチャー",
+   "lines": [
+    "自分のコマンド・ドラゴンの召喚コストを１少なくしてもよい。ただし、コストは０以下にはならない。",
+    "自分のドラゴンが破壊される時、墓地に置くかわりに自分の手札に戻す。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 10772,
+   "name": "パーリギリス",
+   "type": "クリーチャー",
+   "lines": [
+    "シンカパワー：このクリーチャーが進化する時、自分の山札の上から１枚目をマナゾーンに置く。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 7214,
+   "name": "ドープ“DBL”ボーダー",
+   "type": "クリーチャー",
+   "lines": [
+    "スピードアタッカー",
+    "このクリーチャーがバトルに勝った時、アンタップし、そのターン、このクリーチャーのパワーを２倍する。その後、相手のシールドを１つブレイクしてもよい。",
+    "このクリーチャーが破壊される時、かわりに自分の他のクリーチャーを１体破壊してもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 5305,
+   "name": "にやにYAH",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー",
+    "このクリーチャーが出た時、次の中から１回選ぶ。",
+    "▶相手のクリーチャーをすべてタップする。",
+    "▶Jビッグ１する。（自分の他のジョーカーズの、Jビッグ１以外の、出た時にトリガーする能力を１つ使う）"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 5487,
+   "name": "バキューム・クロウラー",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーは攻撃できない。",
+    "自分のターンのはじめに、自分のクリーチャーを１体手札に戻す。その後、カードを１枚引いてもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 2609,
+   "name": "終斗の親衛隊クラップ",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが攻撃する時、このターン、自分のクリーチャー１体に「スピードアタッカー」を与える。（「スピードアタッカー」を持つクリーチャーは召喚酔いしない）",
+    "水晶武装２：自分のマナゾーンに裏向きのカードが２枚以上あれば、自分のクリーチャーすべてに「スピードアタッカー」を与える。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 7482,
+   "name": "金縛の天秤",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "次のうちいずれか１つを選ぶ。",
+    "▶︎カードを２枚引く。",
+    "▶︎相手のクリーチャーを２体まで選ぶ。次の自分のターンのはじめまで、それらのクリーチャーは攻撃もブロックもできない。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 2008,
+   "name": "マサオカ・ドラムハイカー",
+   "type": "クリーチャー",
+   "lines": [
+    "自分のクリーチャーが相手を攻撃する時、カードを１枚引いてもよい。",
+    "シビルカウント ５：自分の水のクリーチャーまたは水のタマシードが合計５つ以上あれば、自分の他のクリーチャーとタマシードは選ばれず、攻撃されない。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 10143,
+   "name": "暴走獣斗 ブランキー",
+   "type": "クリーチャー",
+   "lines": [
+    "スピードアタッカー",
+    "このクリーチャーが攻撃する時、相手のシールドを１つ選ぶ。相手は、このクリーチャーにそのシールドをブレイクさせてもよい。相手がそうしない場合、自分はカードを２枚引く。",
+    "バトル中、このクリーチャーのパワーを+3000する。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 6198,
+   "name": "ケロディ・フロッグ",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーをバトルゾーンに出した時、またはこのクリーチャーがバトルゾーンを離れた時、バトルゾーンにある相手のクリーチャーを１体選び、持ち主の手札に戻してもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 4953,
+   "name": "「誣」の頂 ウェディング・イノセンス",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーの召喚コストを、相手のエレメントの文明１つにつき２少なくする。",
+    "{3T} T・ブレイカー",
+    "このクリーチャーが召喚によって出た時、無色ではないクリーチャーをすべてシールド化する。その後、自分の無色クリーチャー１体につき、相手は自身の手札を１枚選び、シールド化する。",
+    "このクリーチャーがシールドをブレイクする時、相手はそのシールドを手札に加えるかわりに墓地に置く。",
+    "エターナル・Ω"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 9330,
+   "name": "Kの反逆 キル・ザ・ボロフ",
+   "type": "クリーチャー",
+   "lines": [
+    "革命チェンジ：闇のコスト５以上のコマンド（自分の闇のコスト５以上のコマンドが攻撃する時、そのクリーチャーと手札にあるこのクリーチャーを入れ替えてもよい）",
+    "W・ブレイカー",
+    "このクリーチャーがバトルゾーンに出た時、闇のクリーチャーを１体、自分の墓地から山札の一番下に置いてもよい。そうしたら、相手のクリーチャーを１体破壊する。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 3359,
+   "name": "森夢のイザナイ メイ様",
+   "type": "クリーチャー",
+   "lines": [
+    "革命チェンジ：ドリームメイト（自分のドリームメイトが攻撃する時、そのクリーチャーと手札にあるこのクリーチャーを入れ替えてもよい）",
+    "光臨：自分のターンの終わりに、このクリーチャーがタップしていれば、自分の山札を見る。その中からコスト５以下のドリームメイト・クリーチャーを１体、出してもよい。その後、山札をシャッフルする。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 11074,
+   "name": "フォーチュン・ドンキッキー",
+   "type": "呪文",
+   "lines": [
+    "自分の山札の上から３枚を表向きにする。その中から、異なるカードタイプを持つカードを好きな数選び、手札に加える。残りを好きな順序で山札の下に置く。（カードタイプ：クリーチャー、タマシード、呪文、フィールド、クロスギア、オレガ・オーラなど）"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 11422,
+   "name": "アクア・アドバイザー",
+   "type": "クリーチャー",
+   "lines": [
+    "S・バック-ハンター（ハンターを自分のシールドゾーンから手札に加える時、そのカードを捨ててもよい。そうした場合、コストを支払わずにこのクリーチャーを召喚する）",
+    "このクリーチャーをバトルゾーンに出した時、カードを２枚引いてもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 8829,
+   "name": "慈悲の精霊龍 イヴローラン",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー",
+    "このクリーチャーが攻撃する時、進化ではない光の「ブロッカー」を持つクリーチャーを１体、自分の墓地からバトルゾーンに出してもよい。",
+    "W・ブレイカー"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 251,
+   "name": "スナイプ・モスキート",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが攻撃する時、カードを１枚、自分のマナゾーンから手札に戻す。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 3722,
+   "name": "豪運の絆",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー",
+    "次の中から１回選ぶ。",
+    "▶自分の手札を２枚まで、好きな順序で山札の下に置く。その後、その枚数より１枚多くカードを引く。",
+    "▶相手のクリーチャーを１体選び、持ち主の手札に戻す。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 7,
+   "name": "ボルバルザーク・紫電・ドラゴン",
+   "type": "クリーチャー",
+   "lines": [
+    "W・ブレイカー",
+    "侍流ジェネレート（このクリーチャーが出た時、自分の手札にあるクロスギアを１枚、コストを支払わずにジェネレートしてもよい）",
+    "各ターン、このクリーチャーがはじめてタップした時、アンタップする。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 10397,
+   "name": "嬢嬢-マルキュ",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー（このクリーチャーをシールドゾーンから手札に加える時、コストを支払わずにすぐ召喚してもよい）",
+    "このクリーチャーがバトルゾーンに出た時、相手の「ブロッカー」を持つクリーチャーを１体破壊する。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 6967,
+   "name": "ヤッタレ総長",
+   "type": "クリーチャー",
+   "lines": [
+    "自分のコスト７以上のジョーカーズを召喚するコストを１少なくしてもよい。ただし、コストは０以下にならない。",
+    "バトルゾーンにあるカードを１枚、自分の山札の一番下に置いた時、カードを１枚引く。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 4057,
+   "name": "アイドル・ハート",
+   "type": "クリーチャー",
+   "lines": [
+    "S・トリガー",
+    "このカードが墓地に置かれた時、その直前にバトルゾーンにあれば、サイバー・メクレイド８する。（サイバー・メクレイド８：自分の山札の上から３枚を見る。その中から、コスト８以下のサイバー・カードを１枚、コストを支払わずに実行してもよい。残りを好きな順序で山札の下に置く）",
+    "超魂X（これがクリーチャーの下にあれば、そのクリーチャーにも以下の能力を与える）",
+    "ブロッカー"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 4542,
+   "name": "～不死の黄昏司祭～",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが出た時、相手のエレメントを１つ選び、持ち主の手札に戻す。その後、相手の手札を１枚見ないで選び、捨てさせる。",
+    "相手が自身の手札を１枚捨てた時、相手のクリーチャーを１体選び、タップする。次の相手のターンのはじめに、そのクリーチャーはアンタップしない。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 5768,
+   "name": "神帝アナ",
+   "type": "クリーチャー",
+   "lines": [
+    "G・リンク《神帝アージュ》の右横、《神帝マニ》または《神帝ヴィシュ》の上側。",
+    "このクリーチャーがゴッドとリンクした時、相手にバトルゾーンにある自身のクリーチャーを１体選ばせ、持ち主の手札に戻してもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 9026,
+   "name": "不死 カンオッケ",
+   "type": "クリーチャー",
+   "lines": [
+    "自分の進化クリーチャーを他のクリーチャーの上に置いた時、相手は自身の手札を１枚選んで捨てる。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 2011,
+   "name": "ブルーム＝プルーフ",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーが出た時、自分の山札の上から１枚を墓地に置く。",
+    "相手のターン中に、相手のクリーチャーが召喚以外の方法で出た時、そのクリーチャーを破壊する。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 7529,
+   "name": "罪恐！零MAX",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "次のうちいずれか１つを選ぶ。バトルゾーンに自分の水のクリーチャーと闇のクリーチャーがそれぞれ１体以上あれば、両方選んでもよい。",
+    "▶相手のクリーチャーを２体まで選ぶ。次の自分のターンのはじめまで、それらは攻撃もブロックもできない。",
+    "▶自分の山札の上から４枚を墓地に置く。その後、クリーチャーを１体、自分の墓地から手札に戻してもよい。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 9842,
+   "name": "ムオーム",
+   "type": "クリーチャー",
+   "lines": [
+    "自分の他のクリーチャーがバトルゾーンに出た時、そのターン、そのクリーチャーのパワーを+3000する。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 6097,
+   "name": "タラリラ・クロウラー",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー",
+    "このクリーチャーは、攻撃することができない。",
+    "連鎖(このクリーチャーをバトルゾーンに出した時、自分の山札の上から１枚目を見る。そのカードが、このクリーチャーよりコストが小さいクリーチャーであれば、バトルゾーンに出してもよい)"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 6079,
+   "name": "デッドリー・ラブ",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "自分のクリーチャーを１体破壊してもよい。そうした場合、相手のクリーチャーを１体破壊する。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 10897,
+   "name": "越獣縫合 ワルスラフォー",
+   "type": "クリーチャー",
+   "lines": [
+    "EXライフ（このクリーチャーを出す時、自分の山札の上から１枚目をシールド化する。このクリーチャーが離れる時、かわりにそのシールドを墓地に置く）",
+    "W・ブレイカー（このクリーチャーはシールドを２つブレイクする）",
+    "このクリーチャーが出た時、または自分のターンのはじめに、カードを１枚引く。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 9648,
+   "name": "ヨギー・ベジタリバー",
+   "type": "呪文",
+   "lines": [
+    "コストを支払うかわりに、自分の自然のクリーチャーを４体タップして、この呪文を唱えてもよい。",
+    "自分の山札の上から３枚を、タップしてマナゾーンに置く。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 10656,
+   "name": "罪無 スネイグ垓",
+   "type": "クリーチャー",
+   "lines": [
+    "ムゲンクライム ２（自分のクリーチャーを２体タップし、 [ww02]支払って、このクリーチャーを自分の手札または墓地から召喚してもよい）",
+    "ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）",
+    "このクリーチャーは攻撃できない。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 11222,
+   "name": "ベタボメガホン",
+   "type": "クリーチャー",
+   "lines": [
+    "バトルゾーンに自分のクリーチャーが３体以上あれば、このクリーチャーに「スピードアタッカー」を与える。（「スピードアタッカー」を持つクリーチャーは召喚酔いしない）",
+    "このクリーチャーが攻撃する時、このターン、自分の他のクリーチャー１体に「スピードアタッカー」を与える。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 7878,
+   "name": "蒼神龍アトラス・ガルー",
+   "type": "クリーチャー",
+   "lines": [
+    "自分が呪文を唱えた時、カードを１枚引いてもよい。そうした場合、自分の手札を１枚捨てる。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 5719,
+   "name": "ヤミノカムスター",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーをバトルゾーンに出した時、相手の手札を見てクリーチャー以外のカードを１枚選び、捨てさせる。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 969,
+   "name": "光器メラーニヤ",
+   "type": "クリーチャー",
+   "lines": [
+    "自分のシールドが１枚もない時、自分のクリーチャーはすべて｢ブロッカー｣を得る。(相手クリーチャーが攻撃する時、｢ブロッカー｣を得たクリーチャーをタップして、その攻撃を阻止してもよい。その後、その相手クリーチャーとバトルする)",
+    "W・ブレイカー(このクリーチャーはシールドを２枚ブレイクする)"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 6503,
+   "name": "守護炎龍 レヴィヤ・ターン",
+   "type": "クリーチャー",
+   "lines": [
+    "W・ブレイカー",
+    "このクリーチャーがバトルゾーンに出た時、またはこのクリーチャーが破壊された時、コスト３以下のクリーチャーを１体、自分のマナゾーンからバトルゾーンに出してもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 8929,
+   "name": "九極 デュエンジェル",
+   "type": "クリーチャー",
+   "lines": [
+    "ブロッカー",
+    "T・ブレイカー",
+    "相手のシールドが２つ以下なら、誰も光以外の呪文を唱えられない。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 11320,
+   "name": "予言者ヨーデル・ワイス",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーをバトルゾーンに出した時、コスト６以下の光のハンター・サイキック・クリーチャーを１体、自分の超次元ゾーンからバトルゾーンに出す。(ゲーム開始時、サイキック・クリーチャーは山札には含めず、自身の超次元ゾーンに置き、バトルゾーン以外のゾーンに行った場合、そこに戻す)",
+    "セイバー：サイキック・クリーチャー(自分のサイキック・クリーチャーが破壊される時、かわりにこのクリーチャーを破壊してもよい)"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 4554,
+   "name": "フォック＝ジャック",
+   "type": "NEOクリーチャー",
+   "lines": [
+    "NEO進化：水、闇、または火のクリーチャー１体の上に置いてもよい。（カードが下にあれば、これをNEO進化クリーチャーとして扱う）",
+    "パワード・ブレイカー（このクリーチャーは、そのパワー6000ごとにシールドをさらに１つブレイクする）",
+    "自分の墓地にあるカード１枚につき、このクリーチャーのパワーを+1000する。",
+    "このクリーチャーが攻撃する時、自分の山札の上から２枚を墓地に置いてもよい。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 4190,
+   "name": "フェアリーの火の子祭",
+   "type": "呪文",
+   "lines": [
+    "自分の山札の上から２枚を見る。その中から１枚をタップしてマナゾーンに置き、もう１枚を山札の下に置く。こうして火のカードをマナゾーンに置いたら、この呪文を唱えた後、墓地に置くかわりに手札に戻す。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 8586,
+   "name": "瀧のマジックマ・ショー",
+   "type": "呪文",
+   "lines": [
+    "マナゾーンに置く時、このカードはタップして置く。",
+    "自分のクリーチャーを１体破壊してもよい。そうした場合、カードを４枚引く。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 498,
+   "name": "鎧神兵ガリアクルーズ",
+   "type": "クリーチャー",
+   "lines": [
+    "このクリーチャーで攻撃するかわりに、タップして次の能力を使ってもよい。",
+    "このターンが終わるまで、バトルゾーンにある自分の火のクリーチャーはすべて、次の能力を得る。「このクリーチャーはタップされていないクリーチャーを攻撃できる」"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 7590,
+   "name": "演出者 ガナリケコミ",
+   "type": "クリーチャー",
+   "lines": [
+    "レインボーナス：バトルゾーンに自分の多色クリーチャーがあれば、このクリーチャーに「スピードアタッカー」を与える。（「スピードアタッカー」を持つクリーチャーは召喚酔いしない）"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 5896,
+   "name": "ザ・ストロング・スパイラル",
+   "type": "呪文",
+   "lines": [
+    "バトルゾーンにあるクリーチャーを１体選び、持ち主の手札に戻す。",
+    "バトルゾーンに自分のパワー6000以上のクリーチャーがあれば、カードを１枚引いてもよい。"
+   ],
+   "isSpell": true,
+   "grammar": null
+  },
+  {
+   "id": 4107,
+   "name": "悪魔神バロム・リモーネ",
+   "type": "NEOクリーチャー",
+   "lines": [
+    "NEO進化：闇のクリーチャー１体の上に置いてもよい。",
+    "T・ブレイカー",
+    "このクリーチャーが出た時、次のうちいずれか１つを選ぶ。",
+    "▶進化クリーチャーをすべて破壊する。",
+    "▶進化ではないクリーチャーをすべて破壊する。",
+    "各ターン、はじめて相手のクリーチャーが破壊された時、相手は自身の手札を２枚選んで捨てる。"
+   ],
+   "isSpell": false,
+   "grammar": null
+  },
+  {
+   "id": 11019,
+   "name": "魔弾ルナンド・ストライク",
+   "type": "呪文",
+   "lines": [
+    "S・トリガー（この呪文をシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい）",
+    "自分の山札の上から１枚目を墓地に置き、その後、相手のクリーチャーを１体選ぶ。このターン、自分の墓地にあるカード１枚につき、そのクリーチャーのパワーを－1000する。（パワー０以下のクリーチャーは破壊される）"
+   ],
+   "isSpell": true,
+   "grammar": null
+  }
+ ],
+ "system": "あなたはデュエル・マスターズのカードの文を、対戦シミュレータが実行できる JSON に変換します。\n\n# 出力\n{\"abilities\": [...], \"unsupported\": [...]}\n- abilities：カードの能力を、下の部品で表したもの\n- unsupported：下の部品では正確に表せない行を、入力のとおりに1行ずつコピーしたもの\n\n# 最重要のルール\n- 入力の各行は、「abilities で完全に表す」か「unsupported にそのままコピーする」かのどちらか。一部だけ表す・似た効果で置き換える・推測で補うのは禁止\n- 迷ったら unsupported に入れる。間違った変換は、変換しないより悪い\n- 括弧（）内の注釈文は、その前のキーワードの説明なので無視してよい（キーワードとして表す）\n\n# キーワードの行（kind だけの部品）\nブロッカー=blocker, ガードマン=guardman, スピードアタッカー=speedAttacker, マッハファイター=machFighter, ジャストダイバー=justDiver,\nスレイヤー=slayer, S・トリガー=shieldTrigger（スーパー・S・トリガーも shieldTrigger）, 「このクリーチャーはブロックされない。」=unblockable,\n「マナゾーンに置く時、このカードはタップして置く。」=manaTapped, 「このクリーチャーは攻撃されない。」=cannotBeAttacked,\n「このクリーチャーは、タップされていないクリーチャーを攻撃できる。」=canAttackUntapped, 「このクリーチャーは、可能なら毎ターン攻撃する。」=mustAttack,\nG・ストライク=gStrike, EXライフ=exLife, チャージャー=charger, パワード・ブレイカー=poweredBreaker, シールド・セイバー=shieldSaver\n- W・ブレイカー={kind:\"breaker\",shields:2}（T=3, Q=4, ワールド・ブレイカー=\"all\"）\n- パワーアタッカー+N={kind:\"powerAttacker\",plus:N}、「バトル中、このクリーチャーのパワーを+Nする。」={kind:\"battlePower\",plus:N}\n- 「このクリーチャーは攻撃できない。」={kind:\"cannotAttack\",target:\"any\"}、「…相手プレイヤーを攻撃できない。」={kind:\"cannotAttack\",target:\"player\"}\n- 「このクリーチャーが破壊される時、墓地に置くかわりに自分のマナゾーン（手札）に置く。」={kind:\"destroyedTo\",zone:\"mana\"|\"hand\"}\n\n# 効果\n- 呪文の本文（「いつ」の前置きがない行）は、1つの {kind:\"spell\", effect} にまとめる\n- クリーチャーの「このクリーチャーが出た時（バトルゾーンに出た時／バトルゾーンに出した時）、」=enter、「攻撃する時、」=attack、「ブロックした時、」=block、\n  「破壊された時、」=destroyed、「自分のターンのはじめに、」=turnStart、「自分のターンの終わりに、」=turnEnd → {kind:\"triggered\", when, effect}\n  「出た時または攻撃する時、」は enter と attack の2つの能力にする\n- スーパー・S・トリガーの xB で始まる行は {kind:\"superBonus\", effect}\n- effect は {steps:[...]}。「次のうちいずれか1つを選ぶ。」＋「▶」の行は {chooseModes:1, repeat:false, modes:[[...],[...]]}（「次の中から2回選ぶ。同じものを選んでもよい。」は chooseModes:2, repeat:true）\n\n# 手順（steps）\n- select：対象を選んで変数 as に入れる。from={zone, owner, filter}、count=数 or \"all\"\n  - owner：「相手の」=opponent、「自分の」=self、どちらでもない「クリーチャーを1体選び」=any\n  - filter：パワーN以下=maxPower, パワーN以上=minPower, コストN以下=maxCost, タップしている=tapped:true, アンタップしている=tapped:false, 文明=civs\n  - 「選んでもよい」「N体まで」= upTo:true。「見ないで選び」= random:true。相手が選ぶ（「相手は自身の…選び」）= chooser:\"opponent\"\n- 操作（target=select の変数、またはそのカード自身なら \"self\"）：破壊する=destroy、（持ち主の）手札に戻す=toHand、マナゾーンに置く=toMana、墓地に置く=toGraveyard、\n  山札の下に置く=toDeckBottom、シールド化する=toShield、タップする=tap、アンタップする=untap\n- 単独の行動：カードをN枚引く=draw、自分の山札の上からN枚をマナゾーンに置く=manaFromDeck、…墓地に置く=mill、…シールド化する=shieldFromDeck、\n  相手の手札をN枚見ないで選び捨てさせる={op:\"discard\",player:\"opponent\",n:N,random:true}\n- その選んだクリーチャーとこのクリーチャーをバトルさせる={op:\"battle\",target:変数}\n- このターン、パワーを+N／-N={op:\"power\",target,plus,until:\"endOfTurn\"}、次の自分のターンのはじめまで攻撃できない={op:\"cannotAttack\",until:\"nextOwnTurn\"}（ブロックもできない＝alsoBlock:true）\n- 「〜してもよい」は、その手順に optional:true\n- 使わない欄は null\n\n# 表せないものの例（unsupported に入れる）\nGR召喚、進化、条件付きの効果（「…があれば」「…なら」）、数を数える効果、置き換え効果（上の destroyedTo 以外）、山札を見る・探す、コスト軽減、\n「この方法で」「そうしたら」に続く条件の効果、名前付きの能力のうち上に無いもの（ササゲール、ハンティング、ハイパーエナジー、ニンジャ・ストライク…）\n\n# 変換の例\n## 例1\n入力：\nカード名：プラスワン・ハンド\n種類：呪文\n能力の行（3行）：\n1. S・トリガー（このカードを自分のシールドゾーンから手札に加える時、コストを支払わずにすぐ実行してもよい）\n2. 相手のクリーチャーを１体選び、破壊する。\n3. カードを１枚引く。\n出力：\n{\"abilities\":[{\"kind\":\"spell\",\"effect\":{\"steps\":[{\"op\":\"select\",\"as\":\"t1\",\"from\":{\"zone\":\"battle\",\"owner\":\"opponent\",\"filter\":{\"type\":\"creature\",\"maxPower\":null,\"minPower\":null,\"maxCost\":null,\"minCost\":null,\"tapped\":null,\"civs\":null,\"notSelf\":null}},\"count\":1,\"optional\":null,\"chooser\":null,\"upTo\":null,\"random\":null},{\"op\":\"destroy\",\"target\":\"t1\",\"optional\":null},{\"op\":\"draw\",\"n\":1,\"optional\":null}]}},{\"kind\":\"shieldTrigger\"}],\"unsupported\":[]}\n\n## 例2\n入力：\nカード名：プラスワン・トラップ\n種類：呪文\n能力の行（3行）：\n1. S・トリガー（このカードを自分のシールドゾーンから手札に加える時、コストを支払わずにすぐ実行してもよい）\n2. 相手のクリーチャーを１体選び、持ち主のマナゾーンに置く。\n3. カードを１枚引く。\n出力：\n{\"abilities\":[{\"kind\":\"spell\",\"effect\":{\"steps\":[{\"op\":\"select\",\"as\":\"t1\",\"from\":{\"zone\":\"battle\",\"owner\":\"opponent\",\"filter\":{\"type\":\"creature\",\"maxPower\":null,\"minPower\":null,\"maxCost\":null,\"minCost\":null,\"tapped\":null,\"civs\":null,\"notSelf\":null}},\"count\":1,\"optional\":null,\"chooser\":null,\"upTo\":null,\"random\":null},{\"op\":\"toMana\",\"target\":\"t1\",\"optional\":null},{\"op\":\"draw\",\"n\":1,\"optional\":null}]}},{\"kind\":\"shieldTrigger\"}],\"unsupported\":[]}\n\n## 例3\n入力：\nカード名：ブレイン・Re:チャージャー\n種類：呪文\n能力の行（3行）：\n1. {GS} G・ストライク（このカードを自分のシールドゾーンから手札に加える時、表向きにし、相手のクリーチャーを１体選んでもよい。このターン、そのクリーチャーは攻撃できない）\n2. カードを１枚引く。\n3. チャージャー（この呪文を唱えた後、墓地のかわりにマナゾーンに置く）\n出力：\n{\"abilities\":[{\"kind\":\"spell\",\"effect\":{\"steps\":[{\"op\":\"draw\",\"n\":1,\"optional\":null}]}},{\"kind\":\"gStrike\"},{\"kind\":\"charger\"}],\"unsupported\":[]}\n\n## 例4\n入力：\nカード名：ハイエイタス・デパーチャ\n種類：呪文\n能力の行（3行）：\n1. スーパー・S・トリガー（この呪文を自分のシールドゾーンから手札に加える時、コストを支払わずにすぐ唱えてもよい。その時自分のシールドが１つもなければ、この呪文にxB 能力を与える）\n2. 自分の山札の上から１枚目をマナゾーンに置く。\n3. xB パワー5000以下のクリーチャーをすべて、持ち主のマナゾーンに置く。\n出力：\n{\"abilities\":[{\"kind\":\"spell\",\"effect\":{\"steps\":[{\"op\":\"manaFromDeck\",\"n\":1,\"optional\":null}]}},{\"kind\":\"shieldTrigger\"},{\"kind\":\"superBonus\",\"effect\":{\"steps\":[{\"op\":\"select\",\"as\":\"t1\",\"from\":{\"zone\":\"battle\",\"owner\":\"any\",\"filter\":{\"type\":\"creature\",\"maxPower\":5000,\"minPower\":null,\"maxCost\":null,\"minCost\":null,\"tapped\":null,\"civs\":null,\"notSelf\":null}},\"count\":\"all\",\"optional\":null,\"chooser\":null,\"upTo\":null,\"random\":null},{\"op\":\"toMana\",\"target\":\"t1\",\"optional\":null}]}}],\"unsupported\":[]}\n\n## 例5\n入力：\nカード名：バグ丸くん\n種類：クリーチャー\n能力の行（2行）：\n1. このクリーチャーが出た時、相手のクリーチャーを１体選んでもよい。その選んだクリーチャーとこのクリーチャーをバトルさせる。\n2. このクリーチャーが破壊された時、カードを１枚引く。\n出力：\n{\"abilities\":[{\"kind\":\"triggered\",\"when\":\"enter\",\"effect\":{\"steps\":[{\"op\":\"select\",\"as\":\"t1\",\"from\":{\"zone\":\"battle\",\"owner\":\"opponent\",\"filter\":{\"type\":\"creature\",\"maxPower\":null,\"minPower\":null,\"maxCost\":null,\"minCost\":null,\"tapped\":null,\"civs\":null,\"notSelf\":null}},\"count\":1,\"upTo\":true,\"optional\":null,\"chooser\":null,\"random\":null},{\"op\":\"battle\",\"target\":\"t1\",\"optional\":null}]}},{\"kind\":\"triggered\",\"when\":\"destroyed\",\"effect\":{\"steps\":[{\"op\":\"draw\",\"n\":1,\"optional\":null}]}}],\"unsupported\":[]}\n\n## 例6\n入力：\nカード名：無敵魔誕カースペイン\n種類：クリーチャー\n能力の行（4行）：\n1. スピードアタッカー\n2. マッハファイター（このクリーチャーは、出たターンの間、タップまたはアンタップしているクリーチャーを攻撃できる）\n3. スレイヤー（このクリーチャーがバトルする時、バトルの後、相手クリーチャーを破壊する）\n4. このクリーチャーが破壊された時、自分の山札の上から１枚をマナゾーンに置いてもよい。\n出力：\n{\"abilities\":[{\"kind\":\"speedAttacker\"},{\"kind\":\"machFighter\"},{\"kind\":\"slayer\"},{\"kind\":\"triggered\",\"when\":\"destroyed\",\"effect\":{\"steps\":[{\"op\":\"manaFromDeck\",\"n\":1,\"optional\":true}]}}],\"unsupported\":[]}\n\n## 例7\n入力：\nカード名：ニコル・ボーラス\n種類：クリーチャー\n能力の行（3行）：\n1. W・ブレイカー（このクリーチャーはシールドを２つブレイクする）\n2. このクリーチャーが出た時、相手は自身の手札を７枚選び、捨てる。\n3. このクリーチャーが攻撃する時、相手のクリーチャーを１体選び、破壊する。\n出力：\n{\"abilities\":[{\"kind\":\"breaker\",\"shields\":2},{\"kind\":\"triggered\",\"when\":\"enter\",\"effect\":{\"steps\":[{\"op\":\"discard\",\"player\":\"opponent\",\"n\":7,\"random\":false,\"optional\":null}]}},{\"kind\":\"triggered\",\"when\":\"attack\",\"effect\":{\"steps\":[{\"op\":\"select\",\"as\":\"t1\",\"from\":{\"zone\":\"battle\",\"owner\":\"opponent\",\"filter\":{\"type\":\"creature\",\"maxPower\":null,\"minPower\":null,\"maxCost\":null,\"minCost\":null,\"tapped\":null,\"civs\":null,\"notSelf\":null}},\"count\":1,\"optional\":null,\"chooser\":null,\"upTo\":null,\"random\":null},{\"op\":\"destroy\",\"target\":\"t1\",\"optional\":null}]}}],\"unsupported\":[]}\n\n## 例8\n入力：\nカード名：霊刑連結 ジゴク・パルテノン\n種類：クリーチャー\n能力の行（3行）：\n1. EXライフ\n2. W・ブレイカー\n3. 自分のターンの終わりに、相手は自身の手札を１枚選び、捨てる。\n出力：\n{\"abilities\":[{\"kind\":\"exLife\"},{\"kind\":\"breaker\",\"shields\":2},{\"kind\":\"triggered\",\"when\":\"turnEnd\",\"effect\":{\"steps\":[{\"op\":\"discard\",\"player\":\"opponent\",\"n\":1,\"random\":false,\"optional\":null}]}}],\"unsupported\":[]}\n\n## 例9\n入力：\nカード名：松苔ラックス\n種類：クリーチャー\n能力の行（3行）：\n1. S・トリガー\n2. ブロッカー\n3. このクリーチャーが出た時、相手のクリーチャーを１体選んでもよい。次の自分のターンのはじめまで、そのクリーチャーは攻撃もブロックもできない。\n出力：\n{\"abilities\":[{\"kind\":\"shieldTrigger\"},{\"kind\":\"blocker\"},{\"kind\":\"triggered\",\"when\":\"enter\",\"effect\":{\"steps\":[{\"op\":\"select\",\"as\":\"t1\",\"from\":{\"zone\":\"battle\",\"owner\":\"opponent\",\"filter\":{\"type\":\"creature\",\"maxPower\":null,\"minPower\":null,\"maxCost\":null,\"minCost\":null,\"tapped\":null,\"civs\":null,\"notSelf\":null}},\"count\":1,\"upTo\":true,\"optional\":null,\"chooser\":null,\"random\":null},{\"op\":\"cannotAttack\",\"target\":\"t1\",\"until\":\"nextOwnTurn\",\"alsoBlock\":true,\"optional\":null}]}}],\"unsupported\":[]}\n\n## 例10\n入力：\nカード名：アクア・ガード\n種類：クリーチャー\n能力の行（2行）：\n1. ブロッカー（このクリーチャーをタップして、相手クリーチャーの攻撃先をこのクリーチャーに変更してもよい）\n2. このクリーチャーは攻撃できない。\n出力：\n{\"abilities\":[{\"kind\":\"blocker\"},{\"kind\":\"cannotAttack\",\"target\":\"any\"}],\"unsupported\":[]}\n\n## 例11\n入力：\nカード名：熱血の親衛隊シウバ\n種類：クリーチャー\n能力の行（1行）：\n1. {GS} G・ストライク（このカードを自分のシールドゾーンから手札に加える時、表向きにし、相手のクリーチャーを１体選んでもよい。このターン、そのクリーチャーは攻撃できない）\n出力：\n{\"abilities\":[{\"kind\":\"gStrike\"}],\"unsupported\":[]}\n\n## 例12\n入力：\nカード名：蟲偵電融 ゼノジェント\n種類：クリーチャー\n能力の行（4行）：\n1. {GS} G・ストライク（このクリーチャーを自分のシールドゾーンから手札に加える時、表向きにし、相手のクリーチャーを１体選んでもよい。このターン、そのクリーチャーは攻撃できない）\n2. EXライフ（このクリーチャーを出す時、自分の山札の上から１枚目をシールド化する。このクリーチャーが離れる時、かわりにそのシールドを墓地に置く）\n3. マッハファイター（このクリーチャーは、出たターンの間、タップまたはアンタップしているクリーチャーを攻撃できる）\n4. W・ブレイカー\n出力：\n{\"abilities\":[{\"kind\":\"gStrike\"},{\"kind\":\"exLife\"},{\"kind\":\"machFighter\"},{\"kind\":\"breaker\",\"shields\":2}],\"unsupported\":[]}\n\n## 例13\n入力：\nカード名：偏執なる蓄財 メギロン\n種類：クリーチャー\n能力の行（1行）：\n1. このクリーチャーが破壊された時、呪文を１枚、自分の墓地から手札に戻す。\n出力：\n{\"abilities\":[{\"kind\":\"triggered\",\"when\":\"destroyed\",\"effect\":{\"steps\":[{\"op\":\"select\",\"as\":\"t1\",\"from\":{\"zone\":\"graveyard\",\"owner\":\"self\",\"filter\":{\"type\":\"spell\",\"maxPower\":null,\"minPower\":null,\"maxCost\":null,\"minCost\":null,\"tapped\":null,\"civs\":null,\"notSelf\":null}},\"count\":1,\"optional\":null,\"chooser\":null,\"upTo\":null,\"random\":null},{\"op\":\"toHand\",\"target\":\"t1\",\"optional\":null}]}}],\"unsupported\":[]}\n\n## 例14\n入力：\nカード名：浄化の精霊ウルス\n種類：クリーチャー\n能力の行（2行）：\n1. W・ブレイカー\n2. 自分のターンの終わりに、このクリーチャーをアンタップしてもよい。\n出力：\n{\"abilities\":[{\"kind\":\"breaker\",\"shields\":2},{\"kind\":\"triggered\",\"when\":\"turnEnd\",\"effect\":{\"steps\":[{\"op\":\"untap\",\"target\":\"self\",\"optional\":true}]}}],\"unsupported\":[]}\n\n## 例15\n入力：\nカード名：（例）\n種類：クリーチャー\n能力の行（3行）：\n1. W・ブレイカー\n2. このクリーチャーが出た時、GR召喚する。\n3. このクリーチャーが攻撃する時、自分の山札の上から1枚目を墓地に置く。\n出力：\n{\"abilities\":[{\"kind\":\"breaker\",\"shields\":2},{\"kind\":\"triggered\",\"when\":\"attack\",\"effect\":{\"steps\":[{\"op\":\"mill\",\"n\":1,\"optional\":null}]}}],\"unsupported\":[\"このクリーチャーが出た時、GR召喚する。\"]}"
+}
