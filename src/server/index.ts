@@ -7,7 +7,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { existsSync, readFileSync } from "node:fs";
 import { relative, join } from "node:path";
-import { DEFAULT_STORE, ROOT } from "../lib/raw.js";
+import { DATA_DIR, DEFAULT_STORE, ROOT } from "../lib/raw.js";
 import { DeckStore } from "../decks/store.js";
 import { MetaRepo } from "../meta/repo.js";
 import { MetaService } from "../meta/service.js";
@@ -34,7 +34,7 @@ async function main() {
   const meta = new MetaService(new MetaRepo(store), decks, config.refreshSeconds * 1000, log);
   await meta.init().catch((e) => log(`meta not loaded yet: ${String(e)}`));
 
-  const app = createApp(holder, { auth: config.auth, decks, meta });
+  const app = createApp(holder, { auth: config.auth, decks, meta, simDir: join(DATA_DIR, "sim") });
   // React UI (web/dist, built by `npm run build:web`): static files, then index.html for client-side routes.
   const webDir = join(ROOT, "web", "dist");
   const webRoot = relative(process.cwd(), webDir) || ".";

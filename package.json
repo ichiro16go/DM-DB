@@ -21,6 +21,7 @@
     "job:meta": "tsx src/jobs/meta-update.ts",
     "sim": "tsx src/sim/cli.ts",
     "sim:coverage": "tsx src/sim/coverage.ts",
+    "sim:tune-eval": "tsx src/sim/tune-eval.ts",
     "sim:llm-pilot": "tsx src/sim/llm/pilot.ts"
   },
   "type": "module",
@@ -30,7 +31,7 @@
     "@hono/node-server": "^2.1.11",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "better-sqlite3": "^13.2.0",
-    "cheerio": "^1.2.0",
+    "cheerio": "^0.22.0",
     "hono": "^4.13.21",
     "undici": "^8.13.1",
     "zod": "^4.6.7"

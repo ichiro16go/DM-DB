@@ -7,6 +7,7 @@ import { DecksPage } from "./pages/DecksPage";
 import { DeckEditorPage } from "./pages/DeckEditorPage";
 import { QualityPage } from "./pages/QualityPage";
 import { HelpPage } from "./pages/HelpPage";
+import { SimPage } from "./pages/SimPage";
 
 function Stats() {
   const meta = useCardMeta();
@@ -31,6 +32,7 @@ export function App() {
           </NavLink>
           <NavLink to="/meta">環境</NavLink>
           <NavLink to="/decks">デッキ</NavLink>
+          <NavLink to="/sim">棋譜</NavLink>
           <NavLink to="/quality">データ品質</NavLink>
           <NavLink to="/help">クエリ構文</NavLink>
         </nav>
@@ -43,6 +45,7 @@ export function App() {
           <Route path="/decks" element={<DecksPage />} />
           <Route path="/decks/new" element={<DeckEditorPage />} />
           <Route path="/decks/:id" element={<DeckEditorPage />} />
+          <Route path="/sim" element={<SimPage />} />
           <Route path="/quality" element={<QualityPage />} />
           <Route path="/help" element={<HelpPage />} />
           <Route path="*" element={<p className="muted">ページが見つかりません。</p>} />

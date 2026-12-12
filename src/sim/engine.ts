@@ -24,6 +24,7 @@ import type { Step, Trigger, Until } from "./effects/types.js";
 import { Rng } from "./rng.js";
 import {
   cardOf,
+  cloneState,
   other,
   type Continuation,
   type EndReason,
@@ -83,8 +84,10 @@ export class Game {
   readonly state: GameState;
   readonly events: Event[] = [];
   readonly rng: Rng;
+  private readonly recordEvents: boolean;
 
   constructor(opts: NewGameOptions) {
+    this.recordEvents = true;
     const config = { ...DEFAULT_CONFIG, ...opts.config };
     for (const [i, d] of opts.decks.entries()) if (d.length !== config.deckSize) throw new Error(`deck ${i} has ${d.length} cards (needs ${config.deckSize})`);
     this.rng = new Rng(opts.seed);
@@ -132,12 +135,27 @@ export class Game {
     this.pump();
   }
 
+  /** Resume a game directly from a cloned GameState (used by search rollouts). */
+  static fromState(state: GameState, seed: number, recordEvents = false): Game {
+    const g = Object.create(Game.prototype) as {
+      state: GameState;
+      events: Event[];
+      rng: Rng;
+      recordEvents: boolean;
+    };
+    g.state = state;
+    g.events = [];
+    g.rng = new Rng(seed);
+    g.recordEvents = recordEvents;
+    return g as unknown as Game;
+  }
+
   get over() {
     return this.state.phase === "over";
   }
 
   private emit(e: Event) {
-    this.events.push(e);
+    if (this.recordEvents) this.events.push(e);
   }
 
   private finish(winner: PlayerId | null, reason: EndReason) {
@@ -894,4 +912,24 @@ export class Game {
     f.pc += 1;
     f.answered = false;
   }
+}
+
+/**
+ * Create a fair, determinized clone of `state` from `viewer`'s perspective:
+ * shuffles card identities among zones hidden from `viewer` (own deck+shields, opponent deck+shields+hand)
+ * while preserving all instance IDs and zone references (EX-Life links, prompts, etc.).
+ */
+export function determinizeState(state: GameState, viewer: PlayerId, rng: Rng): GameState {
+  const s = cloneState(state);
+  const shuffleCards = (iids: number[]) => {
+    if (iids.length <= 1) return;
+    const cards = iids.map((iid) => s.instances[iid]!.card);
+    rng.shuffle(cards);
+    for (let i = 0; i < iids.length; i++) s.instances[iids[i]!]!.card = cards[i]!;
+  };
+  const me = s.players[viewer];
+  shuffleCards([...me.deck, ...me.shields]);
+  const opp = s.players[other(viewer)];
+  shuffleCards([...opp.deck, ...opp.shields, ...opp.hand]);
+  return s;
 }

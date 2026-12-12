@@ -8,7 +8,13 @@ import { Game, type Event } from "./engine.js";
 import type { GameRecord } from "./runner.js";
 import { cardOf, other, type GameState, type PlayerId } from "./state.js";
 
-const REASON = { directAttack: "とどめ（ダイレクトアタック）", deckOut: "山札切れ", turnLimit: "上限ターン数", loopLimit: "能力の連鎖が上限" } as const;
+export const END_REASON_LABEL = {
+  directAttack: "とどめ（ダイレクトアタック）",
+  deckOut: "山札切れ",
+  turnLimit: "上限ターン数",
+  loopLimit: "能力の連鎖が上限",
+} as const;
+const REASON = END_REASON_LABEL;
 const MOVE_TO = {
   hand: "手札へ",
   mana: "マナゾーンへ",
@@ -42,112 +48,99 @@ function manaLabel(s: GameState, iids: number[]) {
   return [...n].map(([c, k]) => `${c}${k}`).join("・");
 }
 
-export function recordToText(r: GameRecord): string {
-  const out: string[] = [];
+/** Stateful event → Japanese log line(s) formatter (tracks battle destruction to avoid duplicate move lines). */
+export function createEventFormatter() {
   const name = (s: GameState, iid: number) => `《${cardOf(s, iid).name}》`;
   const who = (p: PlayerId) => (p === 0 ? "A" : "B");
+  let battleDestroyed = new Set<number>();
+
+  return (s: GameState, e: Event): string[] => {
+    switch (e.t) {
+      case "start":
+        return [`先攻: ${who(e.first)}`];
+      case "turn": {
+        const me = s.players[e.player];
+        const op = s.players[other(e.player)];
+        return [
+          "",
+          `T${e.turn} ${who(e.player)}（マナ${me.mana.length}・手札${me.hand.length}・シールド${me.shields.length}・山札${me.deck.length}／相手 シールド${op.shields.length}・場${op.battle.length}）`,
+        ];
+      }
+      case "draw":
+        return [`  ドロー ${name(s, e.iid)}`];
+      case "charge":
+        return [`  マナチャージ ${name(s, e.iid)}${e.tapped ? "（タップして置く）" : ""}`];
+      case "summon": {
+        const c = cardOf(s, e.iid);
+        return [
+          `  召喚 ${name(s, e.iid)}${abilitiesLabel(c)}（${civLabel(c.civs)}・コスト${c.cost}・パワー${c.power}）← マナ ${manaLabel(s, e.mana)} をタップ`,
+        ];
+      }
+      case "attack": {
+        const n = e.target === "player" ? breaks(cardOf(s, e.attacker), s.players[other(e.player)].shields.length) : 1;
+        return [`  攻撃 ${name(s, e.attacker)}${n > 1 ? `（${n}枚ブレイク）` : ""} → ${e.target === "player" ? "プレイヤー" : name(s, e.target)}`];
+      }
+      case "block":
+        return [`    ブロック ${name(s, e.blocker)}（${who(e.player)}）`];
+      case "battle": {
+        battleDestroyed = new Set([...e.destroyed, ...e.slain]);
+        const d = e.destroyed.map((iid) => name(s, iid)).join("と");
+        const slain = e.slain.length ? `、スレイヤーで ${e.slain.map((iid) => name(s, iid)).join("と")} を破壊` : "";
+        return [`    バトル ${e.attackerPower} 対 ${e.defenderPower}：${d} を破壊${slain}`];
+      }
+      case "cast":
+        return [
+          e.free
+            ? `    ${who(e.player)} が ${name(s, e.iid)} を唱える（S・トリガー、コストなし）`
+            : `  呪文 ${name(s, e.iid)}（${civLabel(cardOf(s, e.iid).civs)}・コスト${cardOf(s, e.iid).cost}）を唱える ← マナ ${manaLabel(s, e.mana)} をタップ`,
+        ];
+      case "ability":
+        if (e.spell) return []; // the cast line says it
+        return [`    ${name(s, e.source)} の能力${e.skipped ? "を使わない" : ""}（${who(e.player)}）`];
+      case "move":
+        if (e.reason === "destroy" && battleDestroyed.has(e.iid)) return []; // already in the battle line
+        return [`      ${name(s, e.iid)} ${e.reason === "destroy" ? "を破壊" : `→ ${MOVE_TO[e.to]}`}`];
+      case "tap":
+        return [`      ${name(s, e.iid)} を${e.tapped ? "タップ" : "アンタップ"}`];
+      case "discard":
+        return []; // the move line says it
+      case "modifier":
+        return [
+          `      ${name(s, e.iid)} ${e.kind === "power" ? `パワー${(e.plus ?? 0) >= 0 ? "+" : ""}${e.plus}` : e.kind === "cannotAttack" ? "は攻撃できない" : "はブロックできない"}`,
+        ];
+      case "trigger":
+        if (e.kind === "gStrike") return [`    G・ストライク ${name(s, e.iid)}（${who(e.player)}）`];
+        if (cardOf(s, e.iid).type === "spell") return [`    S・トリガー ${name(s, e.iid)}（${who(e.player)}）`];
+        return [`    S・トリガー ${name(s, e.iid)} を召喚（${who(e.player)}）`];
+      case "exLife":
+        return [e.added ? `      EXライフ：山札の上から1枚をシールドに` : `      EXライフ：${name(s, e.iid)} のかわりにシールドを墓地へ`];
+      case "save":
+        return [`    シールド・セイバー ${name(s, e.iid)} を破壊してシールドを守る（${who(e.player)}）`];
+      case "break":
+        return [`    シールドをブレイク：${name(s, e.iid)} が手札へ（残り${e.shieldsLeft}）`];
+      case "pass":
+        // Say explicitly when a player chose not to charge (otherwise a quiet turn looks like a bug).
+        if (e.phase === "charge") return ["  マナチャージしない"];
+        return [];
+      case "end":
+        return ["", e.winner === null ? `引き分け（${REASON[e.reason]}）` : `${who(e.winner)} の勝ち（${REASON[e.reason]}）`];
+    }
+  };
+}
+
+export function recordToText(r: GameRecord): string {
+  const out: string[] = [];
   const result = r.winner === null ? `引き分け（${REASON[r.reason]}）` : `${playerLabel(r, r.winner)} の勝ち（${REASON[r.reason]}、${r.turns}ターン）`;
   out.push(`# 対戦記録  seed=${r.seed}`, "", `結果: ${result}`, "");
   for (const p of [0, 1] as PlayerId[]) out.push(`デッキ ${playerLabel(r, p)}`, ...deckLines(r, p), "");
   out.push("## 進行", "");
 
-  let battleDestroyed = new Set<number>();
-  const render = (s: GameState, e: Event) => {
-    switch (e.t) {
-      case "start":
-        out.push(`先攻: ${who(e.first)}`);
-        return;
-      case "turn": {
-        const me = s.players[e.player];
-        const op = s.players[other(e.player)];
-        out.push(
-          "",
-          `T${e.turn} ${who(e.player)}（マナ${me.mana.length}・手札${me.hand.length}・シールド${me.shields.length}・山札${me.deck.length}／相手 シールド${op.shields.length}・場${op.battle.length}）`,
-        );
-        return;
-      }
-      case "draw":
-        out.push(`  ドロー ${name(s, e.iid)}`);
-        return;
-      case "charge":
-        out.push(`  マナチャージ ${name(s, e.iid)}${e.tapped ? "（タップして置く）" : ""}`);
-        return;
-      case "summon": {
-        const c = cardOf(s, e.iid);
-        out.push(
-          `  召喚 ${name(s, e.iid)}${abilitiesLabel(c)}（${civLabel(c.civs)}・コスト${c.cost}・パワー${c.power}）← マナ ${manaLabel(s, e.mana)} をタップ`,
-        );
-        return;
-      }
-      case "attack": {
-        const n = e.target === "player" ? breaks(cardOf(s, e.attacker), s.players[other(e.player)].shields.length) : 1;
-        out.push(`  攻撃 ${name(s, e.attacker)}${n > 1 ? `（${n}枚ブレイク）` : ""} → ${e.target === "player" ? "プレイヤー" : name(s, e.target)}`);
-        return;
-      }
-      case "block":
-        out.push(`    ブロック ${name(s, e.blocker)}（${who(e.player)}）`);
-        return;
-      case "battle": {
-        battleDestroyed = new Set([...e.destroyed, ...e.slain]);
-        const d = e.destroyed.map((iid) => name(s, iid)).join("と");
-        const slain = e.slain.length ? `、スレイヤーで ${e.slain.map((iid) => name(s, iid)).join("と")} を破壊` : "";
-        out.push(`    バトル ${e.attackerPower} 対 ${e.defenderPower}：${d} を破壊${slain}`);
-        return;
-      }
-      case "cast":
-        out.push(
-          e.free
-            ? `    ${who(e.player)} が ${name(s, e.iid)} を唱える（S・トリガー、コストなし）`
-            : `  呪文 ${name(s, e.iid)}（${civLabel(cardOf(s, e.iid).civs)}・コスト${cardOf(s, e.iid).cost}）を唱える ← マナ ${manaLabel(s, e.mana)} をタップ`,
-        );
-        return;
-      case "ability":
-        if (e.spell) return; // the cast line says it
-        out.push(`    ${name(s, e.source)} の能力${e.skipped ? "を使わない" : ""}（${who(e.player)}）`);
-        return;
-      case "move":
-        if (e.reason === "destroy" && battleDestroyed.has(e.iid)) return; // already in the battle line
-        out.push(`      ${name(s, e.iid)} ${e.reason === "destroy" ? "を破壊" : `→ ${MOVE_TO[e.to]}`}`);
-        return;
-      case "tap":
-        out.push(`      ${name(s, e.iid)} を${e.tapped ? "タップ" : "アンタップ"}`);
-        return;
-      case "discard":
-        return; // the move line says it
-      case "modifier":
-        out.push(
-          `      ${name(s, e.iid)} ${e.kind === "power" ? `パワー${(e.plus ?? 0) >= 0 ? "+" : ""}${e.plus}` : e.kind === "cannotAttack" ? "は攻撃できない" : "はブロックできない"}`,
-        );
-        return;
-      case "trigger":
-        if (e.kind === "gStrike") out.push(`    G・ストライク ${name(s, e.iid)}（${who(e.player)}）`);
-        else if (cardOf(s, e.iid).type === "spell") out.push(`    S・トリガー ${name(s, e.iid)}（${who(e.player)}）`);
-        else out.push(`    S・トリガー ${name(s, e.iid)} を召喚（${who(e.player)}）`);
-        return;
-      case "exLife":
-        out.push(e.added ? `      EXライフ：山札の上から1枚をシールドに` : `      EXライフ：${name(s, e.iid)} のかわりにシールドを墓地へ`);
-        return;
-      case "save":
-        out.push(`    シールド・セイバー ${name(s, e.iid)} を破壊してシールドを守る（${who(e.player)}）`);
-        return;
-      case "break":
-        out.push(`    シールドをブレイク：${name(s, e.iid)} が手札へ（残り${e.shieldsLeft}）`);
-        return;
-      case "pass":
-        // Say explicitly when a player chose not to charge (otherwise a quiet turn looks like a bug).
-        if (e.phase === "charge") out.push("  マナチャージしない");
-        return;
-      case "end":
-        out.push("", e.winner === null ? `引き分け（${REASON[e.reason]}）` : `${who(e.winner)} の勝ち（${REASON[e.reason]}）`);
-        return;
-    }
-  };
-
+  const formatEvent = createEventFormatter();
   // Replay, rendering each event with the state right after it happened (turn headers: after untap/draw).
   const game = new Game({ decks: r.decks, seed: r.seed, config: r.config, first: r.first });
   let seen = 0;
   const flush = () => {
-    for (; seen < game.events.length; seen++) render(game.state, game.events[seen]!);
+    for (; seen < game.events.length; seen++) out.push(...formatEvent(game.state, game.events[seen]!));
   };
   flush();
   for (const { action } of r.actions) {

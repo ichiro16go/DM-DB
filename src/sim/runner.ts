@@ -3,10 +3,10 @@
  * the game exactly: config, seed, both decks, who went first and the list of actions.
  */
 import { legalActions, sameAction, type Action } from "./actions.js";
-import type { Agent } from "./agents/agent.js";
+import type { ActionScore, Agent } from "./agents/agent.js";
 import type { SimCard } from "./cards.js";
 import { DEFAULT_CONFIG, type SimConfig } from "./config.js";
-import { Game, type Event } from "./engine.js";
+import { determinizeState, Game, type Event } from "./engine.js";
 import { Rng } from "./rng.js";
 import { cardCount, type EndReason, type PlayerId } from "./state.js";
 import { observe } from "./view.js";
@@ -21,7 +21,7 @@ export interface GameRecord {
   winner: PlayerId | null;
   reason: EndReason;
   turns: number;
-  actions: { player: PlayerId; action: Action }[];
+  actions: { player: PlayerId; action: Action; scores?: ActionScore[] }[];
   events: Event[];
 }
 
@@ -47,11 +47,17 @@ export function playGame(opts: {
     const p = game.state.decider; // the active player, or the defender while blocking / using S・トリガー
     const legal = legalActions(game.state);
     if (legal.length === 0) throw new SimError(`no legal action in phase ${game.state.phase}`);
-    const action = opts.agents[p].choose(observe(game.state, p), legal, agentRng[p]);
+    let scores: ActionScore[] | undefined;
+    const action = opts.agents[p].choose(observe(game.state, p), legal, agentRng[p], {
+      determinize: (detRng) => determinizeState(game.state, p, detRng),
+      recordScores: (s) => {
+        scores = s;
+      },
+    });
     if (!legal.some((a) => sameAction(a, action)) && !(action.type === "charge" || action.type === "summon" || action.type === "cast"))
       throw new SimError(`agent ${opts.agents[p].name} chose an illegal action ${JSON.stringify(action)}`);
     game.step(action);
-    actions.push({ player: p, action });
+    actions.push(scores ? { player: p, action, scores } : { player: p, action });
     if (opts.check) for (const pl of game.state.players) if (cardCount(pl) !== config.deckSize) throw new SimError("card count changed");
   }
   return {

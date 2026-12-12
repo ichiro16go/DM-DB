@@ -8,7 +8,7 @@
  *   火 / 火自然          auto-generated from the DB's creatures of those civilizations that the simulator supports
  *   vanilla:火           the same, vanilla creatures only
  *   deck:<id>            a deck saved in the deck editor (every card must be supported)
- * --agent-a / --agent-b: greedy | random
+ * --agent-a / --agent-b: greedy | random | mc | mc:<budget> | ismcts | ismcts:<budget>
  *
  * Output: summary.json / summary.txt, and game-NNNN.json (replayable) + game-NNNN.txt (棋譜) for
  * the first --max-records games.
@@ -23,6 +23,8 @@ import { DeckStore } from "../decks/store.js";
 import { openStore } from "../storage/object-store.js";
 import type { Agent } from "./agents/agent.js";
 import { greedyAgent } from "./agents/greedy.js";
+import { ismctsAgent } from "./agents/ismcts.js";
+import { mcAgent } from "./agents/mc.js";
 import { randomAgent } from "./agents/random.js";
 import { fromCardItem, type SimCard } from "./cards.js";
 import { generateDeck, parseCivs } from "./deckgen.js";
@@ -41,7 +43,13 @@ const flag = (n: string) => argv.includes(`--${n}`);
 function agentOf(name: string): Agent {
   if (name === "greedy") return greedyAgent();
   if (name === "random") return randomAgent;
-  throw new Error(`unknown agent "${name}" (greedy | random)`);
+  if (name === "mc") return mcAgent();
+  if (name === "ismcts") return ismctsAgent();
+  const mcMatch = /^mc:(\d+)$/.exec(name);
+  if (mcMatch) return mcAgent({ budget: Number(mcMatch[1]) });
+  const isMatch = /^ismcts:(\d+)$/.exec(name);
+  if (isMatch) return ismctsAgent({ budget: Number(isMatch[1]) });
+  throw new Error(`unknown agent "${name}" (greedy | random | mc | mc:<budget> | ismcts | ismcts:<budget>)`);
 }
 
 async function main() {
