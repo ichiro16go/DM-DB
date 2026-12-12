@@ -2,7 +2,7 @@ name: ci
 # Every push / PR: typecheck, build, test.
 # Push to main (or "Run workflow"): additionally build the image and deploy it to Cloud Run — the
 # service (UI + API + MCP) and both jobs. Needs the repository variables written by
-# scripts/gcp/setup-cicd.sh; without them the deploy job is skipped.
+# scripts/gcp/setup-cicd.sh (or the defaults in the deploy job's env).
 on:
   push:
   pull_request:
@@ -28,7 +28,7 @@ jobs:
 
   deploy:
     needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.GCP_WIF_PROVIDER != ''
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     concurrency:
       group: deploy-production
@@ -36,17 +36,21 @@ jobs:
     permissions:
       contents: read
       id-token: write # for Workload Identity Federation (no keys)
+    # Not secrets: project / region / Workload Identity provider / deployer account, written by
+    # scripts/gcp/setup-cicd.sh. Repository variables of the same names override them.
     env:
-      PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'duel-master-db' }}
       REGION: ${{ vars.GCP_REGION || 'asia-northeast1' }}
+      WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/982226133750/locations/global/workloadIdentityPools/github-actions/providers/github' }}
+      DEPLOYER_SA: ${{ vars.GCP_DEPLOYER_SA || 'dm-card-db-deployer@duel-master-db.iam.gserviceaccount.com' }}
       SERVICE: dm-card-db
       JOBS: dm-card-db-update dm-card-db-meta
     steps:
       - uses: actions/checkout@v4
       - uses: google-github-actions/auth@v2
         with:
-          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOYER_SA }}
       - uses: google-github-actions/setup-gcloud@v2
       - name: Build and push the image
         run: |

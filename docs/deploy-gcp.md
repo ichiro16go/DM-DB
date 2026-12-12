@@ -111,6 +111,7 @@ PROJECT_ID=$(gcloud config get-value project) ./scripts/gcp/setup-cicd.sh
 - 鍵ファイルは作りません。GitHub の OIDC トークンを Workload Identity 連携で受け取り、**このリポジトリの main ブランチからだけ**、デプロイ用のサービスアカウント `dm-card-db-deployer` として動けるようにします。
 - デプロイ用アカウントの権限は、イメージの push、サービスとジョブの更新、実行用アカウントの指定だけです。データやシークレットは読めません。
 - 環境変数・シークレット・メモリなどの設定は、`setup.sh` で入れたものがそのまま残ります（イメージだけを差し替えます）。設定を変えたいときは `setup.sh` を再実行します。
+- デプロイの設定値（プロジェクト・地域・許可の設定の場所・デプロイ用アカウント）は秘密ではないので、`.github/workflows/ci.yml` に初期値として書いてある。GitHub のリポジトリ変数（`GCP_PROJECT_ID` など）を登録すれば、そちらが優先される。`setup-cicd.sh` の最後でリポジトリ変数の登録が権限エラーになっても、デプロイには影響しない
 - 手動で実行したいときは、GitHub の Actions タブ → ci → Run workflow（main を選択）。
 
 ## 運用
