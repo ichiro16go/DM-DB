@@ -20,14 +20,16 @@ import { DEFAULT_GRAPH_PATH } from "./paths.js";
 import { renderCardLine, SynergyGraph } from "./query.js";
 import Database from "better-sqlite3";
 
-const arg = (n: string) =>
-  argv
-    .find((a) => a.startsWith(`--${n}=`))
-    ?.split("=")
-    .slice(1)
-    .join("=");
-const flag = (n: string) => argv.includes(`--${n}`);
-const positional = argv.slice(2).filter((a) => !a.startsWith("--"));
+// Options that take a value accept both "--limit=20" and "--limit 20".
+const VALUED = new Set(["graph", "out", "db", "decklists", "min-games", "limit", "format", "civs"]);
+const args = argv.slice(2);
+const arg = (n: string): string | undefined => {
+  const i = args.findIndex((a) => a === `--${n}` || a.startsWith(`--${n}=`));
+  if (i < 0) return undefined;
+  return args[i]!.includes("=") ? args[i]!.split("=").slice(1).join("=") : args[i + 1];
+};
+const flag = (n: string) => args.includes(`--${n}`);
+const positional = args.filter((a, i) => !a.startsWith("--") && !(i > 0 && VALUED.has(args[i - 1]!.replace(/^--/, ""))));
 
 function parseCivList(s: string | undefined): string[] | undefined {
   if (!s) return undefined;

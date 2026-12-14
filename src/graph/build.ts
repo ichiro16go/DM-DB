@@ -232,7 +232,9 @@ export function buildGraph(cardDb: DB, outPath: string, opts: { decklists?: Deck
         let targets = ref.partial ? [] : (nameIndex.get(n) ?? []);
         if (targets.length === 0 && n.length >= 2) {
           const hits = allNames.filter((x) => x.includes(n)).flatMap((x) => nameIndex.get(x)!);
-          targets = [...new Set(hits)].slice(0, 40);
+          targets = [...new Set(hits)];
+          if (ref.kind) targets = targets.filter((t) => faceInfo.get(t)?.[ref.kind!] ?? true);
+          targets = targets.slice(0, 40);
         }
         const exact = !ref.partial && nameIndex.has(n);
         for (const t of targets) if (t !== c.id) edges.add(cardNode(c.id), cardNode(t), "names", exact ? 3 : 2 / Math.sqrt(targets.length), short(ref.line));

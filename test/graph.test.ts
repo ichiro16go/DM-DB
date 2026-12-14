@@ -52,6 +52,9 @@ describe("extract", () => {
   it("finds card names, exact and partial", () => {
     expect(findNameRefs("自分の山札から《ボルシャック・ドラゴン》を1枚手札に加える。")).toMatchObject([{ name: "ボルシャック・ドラゴン", partial: false }]);
     expect(findNameRefs("自分の、名前に《ボルメテウス》とあるカードのコストを1少なくする。")).toMatchObject([{ name: "ボルメテウス", partial: true }]);
+    expect(findNameRefs("自分の、名前に《ボルメテウス》とあるカードのコストを1少なくする。")[0]!.kind).toBeUndefined();
+    expect(findNameRefs("名前に《ヘブンズ》とある呪文を1枚、コストを支払わずに唱えてもよい。")[0]!.kind).toBe("spell");
+    expect(findNameRefs("名前に《ボルシャック》とある進化ではないドラゴンを1体出してもよい。")[0]!.kind).toBe("creature");
   });
 
   it("finds theme roles", () => {

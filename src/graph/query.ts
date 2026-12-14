@@ -341,8 +341,10 @@ export class SynergyGraph {
     }
   }
 
-  /** Up to `limit` short paths (direct, or through one concept node) from any seed to `target`. */
+  /** Up to `limit` short paths from any seed to `target`: direct, through one concept node, or through a card that names (or is played with) both. */
   explain(seeds: number[], target: number, limit = 3): string[] {
+    const CARD_BRIDGE = new Set(["names", "cooccur"]);
+    const SAME_ROLE = new Set(["has_kw", "enables", "pays_off"]);
     const t = this.nodes[target]!;
     const found: { score: number; text: string }[] = [];
     const targetEdges = new Map<number, Edge[]>();
@@ -355,12 +357,21 @@ export class SynergyGraph {
           found.push({ score: 10 * (TYPE_WEIGHT[e.type] ?? 1) * e.w, text: this.describe(sn, e, t) });
           continue;
         }
-        if (via.kind === "card") continue; // card–card–card paths are too indirect to explain
+        // card–card–card paths only when the middle card names both, or both are played with it
+        const viaCard = via.kind === "card";
+        if (viaCard && !CARD_BRIDGE.has(e.type)) continue;
         for (const back of targetEdges.get(e.to) ?? []) {
-          // skip "both just have the race" paths when a reference path exists for the same node
-          const weak = (e.type === "has_race" || e.type === "has_kw") && (back.type === "has_race" || back.type === "has_kw");
-          const score = (TYPE_WEIGHT[e.type] ?? 1) * e.w * (TYPE_WEIGHT[back.type] ?? 1) * back.w * (weak ? 0.2 : 1);
-          found.push({ score, text: `${this.describe(sn, e, via)} → ${this.describe(t, back, via)}` });
+          if (viaCard && !CARD_BRIDGE.has(back.type)) continue;
+          // Two cards in the same role around a concept ("both have S・トリガー", "both fill the
+          // graveyard") are similar, not synergistic: not a reason. Sharing a race stays, weakly.
+          if (e.type === back.type && SAME_ROLE.has(e.type)) continue;
+          const weak = e.type === "has_race" && back.type === "has_race";
+          const score = (TYPE_WEIGHT[e.type] ?? 1) * e.w * (TYPE_WEIGHT[back.type] ?? 1) * back.w * (weak ? 0.2 : 1) * (viaCard ? 0.5 : 1);
+          const text =
+            viaCard && e.type === "names" && back.type === "names" && !e.out && !back.out
+              ? `《${via.label}》が《${sn.label}》と《${t.label}》の両方を名指し${e.evidence ? `「${e.evidence}」` : ""}`
+              : `${this.describe(sn, e, via)} → ${this.describe(t, back, via)}`;
+          found.push({ score, text });
         }
       }
     }

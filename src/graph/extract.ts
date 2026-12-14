@@ -85,7 +85,8 @@ export interface Ref {
  * opponent-only mentions are ignored.
  */
 export function findRaceRefs(rawLine: string, tokens: Map<string, Set<string>>, sortedTokens?: string[]): Ref[] {
-  const line = stripNames(cleanLine(rawLine));
+  const shown = cleanLine(rawLine); // evidence keeps the card names; matching ignores them
+  const line = stripNames(shown);
   const byLength = sortedTokens ?? [...tokens.keys()].sort((a, b) => b.length - a.length);
   const covered = new Uint8Array(line.length);
   const out = new Map<string, Ref>();
@@ -99,7 +100,7 @@ export function findRaceRefs(rawLine: string, tokens: Map<string, Set<string>>, 
       if (covered.subarray(i, end).some((x) => x)) continue;
       covered.fill(1, i, end);
       if (isOpponentOnly(line, i)) continue;
-      if (!out.has(t)) out.set(t, { key: t, line });
+      if (!out.has(t)) out.set(t, { key: t, line: shown });
     }
   }
   return [...out.values()];
@@ -124,6 +125,8 @@ export interface NameRef {
   name: string;
   /** "名前に《X》とある" = every card whose name contains X; otherwise the card named exactly X. */
   partial: boolean;
+  /** "名前に《X》とある呪文" / "…とあるドラゴン": only cards of that kind. */
+  kind?: "spell" | "creature";
   line: string;
 }
 
@@ -135,7 +138,10 @@ export function findNameRefs(rawLine: string): NameRef[] {
     const after = line.slice(m.index! + m[0].length, m.index! + m[0].length + 6);
     const before = line.slice(Math.max(0, m.index! - 6), m.index!);
     const partial = /^(と|を)?(ある|含む|名前)/.test(after) || /名前に$/.test(before) || /^とある/.test(after);
-    out.push({ name: m[1]!.trim(), partial, line });
+    // the noun the name restricts: "とある進化ではないドラゴンを" → ドラゴン (a creature)
+    const noun = line.slice(m.index! + m[0].length, m.index! + m[0].length + 24).split(/[を、。]/)[0]!;
+    const kind = /呪文/.test(noun) ? "spell" : /クリーチャー|ドラゴン/.test(noun) ? "creature" : undefined;
+    out.push({ name: m[1]!.trim(), partial, ...(kind ? { kind } : {}), line });
   }
   return out;
 }
@@ -244,13 +250,14 @@ export interface ThemeRole {
 export function findThemeRoles(rawLines: string[]): ThemeRole[] {
   const out = new Map<string, ThemeRole>();
   for (const raw of rawLines) {
-    const line = stripNames(cleanLine(raw));
+    const shown = cleanLine(raw);
+    const line = stripNames(shown);
     if (!line) continue;
     for (const th of THEMES)
       for (const role of ["payoff", "enabler"] as const) {
         const k = `${th.id}:${role}`;
         if (out.has(k)) continue;
-        if (th[role].some((r) => r.test(line))) out.set(k, { theme: th.id, role, line });
+        if (th[role].some((r) => r.test(line))) out.set(k, { theme: th.id, role, line: shown });
       }
   }
   return [...out.values()];
