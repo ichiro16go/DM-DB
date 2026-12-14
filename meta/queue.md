@@ -1,74 +1,35 @@
 # Transcription queue
 
-- [ ] original 赤零ジョーカーズ ← 3位 赤零ジョーカーズ@アクアスΛ / 第2回 じっくりCS in 郡山 (2026-12-13)
-  - image: data/raw/meta/images/49482-4.jpg
-  - write: meta/decklists/49482-4.txt
-- [ ] original 創世竜 ← 優勝 トリーヴァ創世竜@あっとん / DM小倉CC・オリジナル (2026-12-12)
-  - image: data/raw/meta/images/49441-1.jpg
-  - write: meta/decklists/49441-1.txt
-- [ ] original リースバイク ← 優勝 リースバイク@マサイ / からたちCS inカードショップはっち (2026-12-08)
-  - image: data/raw/meta/images/49375-1.jpg
-  - write: meta/decklists/49375-1.txt
-- [ ] original アナカラー系生徒会組 ← 2位 4C生徒会組@しーな。 / 【オリジナル】彩強CS in ゴエロコ【最大2.4倍】 (2026-12-12)
-  - image: data/raw/meta/images/49435-2.jpg
-  - write: meta/decklists/49435-2.txt
-- [ ] original ザゼゼーン/ウィリデ ← 2位 白緑ウィリデ@流鏑馬 / DM小倉CC・オリジナル (2026-12-12)
-  - image: data/raw/meta/images/49441-2.jpg
-  - write: meta/decklists/49441-2.txt
-- [ ] original フィオナアカシック ← 優勝 フィオナアカシック@菓子瞬 / 【オリジナル】彩強CS in ゴエロコ【最大2.4倍】 (2026-12-12)
-  - image: data/raw/meta/images/49435-1.jpg
-  - write: meta/decklists/49435-1.txt
-- [ ] original デモニオ ← 優勝 デアリデモニオ@ごみいち / flat- Championship 【オリジナル】 in 大須 (2026-12-10)
-  - image: data/raw/meta/images/49400-1.png
-  - write: meta/decklists/49400-1.txt
-- [ ] original 4Cドギラゴン王道/刈 ← 2位 4Cドギラゴン王道@-mahiro- / 蛍CS in ブックオフイトーヨーカドー流山店 (2026-12-12)
-  - image: data/raw/meta/images/49449-2.jpg
-  - write: meta/decklists/49449-2.txt
-- [ ] original アトム革命チェンジ ← 3位 デアリアトム@ユウツー / 第96回フルコンプ大阪日本橋店デュエマCS【オリジナル】 (2026-12-13)
-  - image: data/raw/meta/images/49464-3.jpg
-  - write: meta/decklists/49464-3.txt
-- [ ] original デアリバイク ← 2位 デアリバイク@グッドはなまる / 第105回ブックオフ枚方CS (2026-12-13)
-  - image: data/raw/meta/images/49480-2.jpg
-  - write: meta/decklists/49480-2.txt
-- [ ] original ギリガザミ ← 優勝 4Cギリガザミ@モーリシャス / 【学生は500円】【オリジナル】第14回 出張!超DRSKカラー杯inミトロコ (2026-12-12)
-  - image: data/raw/meta/images/49444-1.jpg
-  - write: meta/decklists/49444-1.txt
-- [ ] original アルファディオス ← 優勝 4Cアルファディオス@NT(R) / 第96回フルコンプ大阪日本橋店デュエマCS【オリジナル】 (2026-12-13)
-  - image: data/raw/meta/images/49464-1.jpg
-  - write: meta/decklists/49464-1.txt
-- [ ] original サムライ ← 3位 リースサムライ@ザラス / からたちCS inカードショップはっち (2026-12-08)
-  - image: data/raw/meta/images/49375-3.jpg
-  - write: meta/decklists/49375-3.txt
-- [ ] original 邪眼帝 ← 2位 ドロマー邪眼帝@上原 / 第131回平日NextPro大須店デュエマCS(オリジナル構築戦) (2026-12-09)
-  - image: data/raw/meta/images/49381-2.jpg
-  - write: meta/decklists/49381-2.txt
-- [ ] original 赤黒邪王門 ← 3位 赤黒邪王門@_ケースケ / 【オリジナル】彩強CS in ゴエロコ【最大2.4倍】 (2026-12-12)
-  - image: data/raw/meta/images/49435-3.jpg
-  - write: meta/decklists/49435-3.txt
-- [ ] original トリーヴァ系生徒会組 ← 優勝 トリーヴァ生徒会組創世竜@ウェンティ・ノア / 【オリジナル構築】梅田しっぽCS (2026-12-13)
-  - image: data/raw/meta/images/49471-1.jpg
-  - write: meta/decklists/49471-1.txt
-- [ ] original 白青黒緑ドギラゴン逆 ← 3位 白青黒緑ドギラゴン逆@せーご / 晴天CS in 吉祥寺 (2026-12-11)
-  - image: data/raw/meta/images/49410-3.jpg
-  - write: meta/decklists/49410-3.txt
-- [ ] original オボロティガウォック ← 2位 5Cオボロティガウォック@おはなぴ / 【学生は500円】【オリジナル】第14回 出張!超DRSKカラー杯inミトロコ (2026-12-12)
-  - image: data/raw/meta/images/49444-2.jpg
-  - write: meta/decklists/49444-2.txt
-- [ ] original モウジャキンガ ← 優勝 クローシスモウジャキンガ@Code:88 / 天竜CS in 193名駅店 (2026-12-12)
-  - image: data/raw/meta/images/49450-1.jpg
-  - write: meta/decklists/49450-1.txt
-- [ ] original デスパペット ← 優勝 青黒デスパペット@シャクラ / 第2回 じっくりCS in 郡山 (2026-12-13)
-  - image: data/raw/meta/images/49482-1.jpg
-  - write: meta/decklists/49482-1.txt
-- [ ] original ザダンバース ← 優勝 4Cザダンバース@そよぎ / 妖精CS in ブックオフ町田中央通り店 (2026-12-13)
-  - image: data/raw/meta/images/49456-1.jpg
-  - write: meta/decklists/49456-1.txt
-- [ ] original シーザー ← 3位 ドロマーシーザー@いせ / まつばcs-群馬-高崎-TCバトロコ高崎【最大2.4倍】 (2026-12-13)
-  - image: data/raw/meta/images/49477-3.jpg
-  - write: meta/decklists/49477-3.txt
-- [ ] original ヒカリスマ ← 2位 ラッカヒカリスマ@yg0908 / 晴天CS in 南船橋 (2026-12-12)
-  - image: data/raw/meta/images/49458-2.jpg
-  - write: meta/decklists/49458-2.txt
-- [ ] original ゴルギーオージャー ← 2位 トリーヴァゴルギーオージャー@シン@nkg / 二本槍CSinポンポコ (2026-12-09)
-  - image: data/raw/meta/images/49382-2.jpg
-  - write: meta/decklists/49382-2.txt
+- [ ] advance 赤零ジョーカーズ ← 優勝 赤零ジョーカーズ@スチック / デュエマ福井CS 26.12 (2026-12-13)
+  - image: data/raw/meta/images/49468-1.jpg
+  - write: meta/decklists/49468-1.txt
+- [ ] advance 5Cテレポート ← 優勝 5Cテレポート@ハト/Miku / Pleiades CS in 竜星のPAO大宮店 (2026-12-12)
+  - image: data/raw/meta/images/49434-1.jpg
+  - write: meta/decklists/49434-1.txt
+- [ ] advance ザゼゼーン/ウィリデ ← 2位 白緑ウィリデ@Runo / 【アドバンス】ハレスリーCS~イブニング~ (2026-12-09)
+  - image: data/raw/meta/images/49383-2.jpg
+  - write: meta/decklists/49383-2.txt
+- [ ] advance 4Cテレポートドギラゴン王道 ← 3位 4Cテレポートドギラゴン王道@結城/YT / 第8回 グランCS (2026-12-13)
+  - image: data/raw/meta/images/49494-2.jpg
+  - write: meta/decklists/49494-2.txt
+- [ ] advance デスパペット ← 2位 青黒デスパペット@じょにじょに / 【第11回】トレカがかりCS (2026-12-12)
+  - image: data/raw/meta/images/49437-1.jpg
+  - write: meta/decklists/49437-1.txt
+- [ ] advance モルト ← 3位 4Cモルト@ツナ凹 / 【アドバンス】ハレスリーCS~イブニング~ (2026-12-09)
+  - image: data/raw/meta/images/49383-3.jpg
+  - write: meta/decklists/49383-3.txt
+- [ ] advance 赤単速攻 ← 4位 赤単速攻@暁乃かえで / 第56回トレプラアメ横CS【アドバンス】 (2026-12-12)
+  - image: data/raw/meta/images/49428-4.jpg
+  - write: meta/decklists/49428-4.txt
+- [ ] original アトム革命チェンジ ← 3位 デアリアトム@シールドトリガー / 【オリジナル構築】梅田しっぽCS (2026-12-13)
+  - image: data/raw/meta/images/49471-2.jpg
+  - write: meta/decklists/49471-2.txt
+- [ ] original アルファディオス ← 3位 トリーヴァアルファディオス@きくまる / 第4回 TSUTAYA城西CS (2026-12-13)
+  - image: data/raw/meta/images/49485-3.jpg
+  - write: meta/decklists/49485-3.txt
+- [ ] original デスパペット ← 3位 青黒デスパペット@NAGI / 第27回バトロコ新浜松CS (2026-12-13)
+  - image: data/raw/meta/images/49457-3.jpg
+  - write: meta/decklists/49457-3.txt
+- [ ] original ゴルギーオージャー ← 3位 トリーヴァゴルギーオージャー@フユ / 蛍CS in ブックオフイトーヨーカドー流山店 (2026-12-12)
+  - image: data/raw/meta/images/49449-3.jpg
+  - write: meta/decklists/49449-3.txt

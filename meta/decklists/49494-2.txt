@@ -1,0 +1,36 @@
+# event: 49494
+# placement: 2
+# archetype: 4Cテレポートドギラゴン王道
+# meta-archetype: 4Cテレポートドギラゴン王道
+# player: 結城/YT
+# format: advance
+# rank: 3位
+# date: 2026-12-13
+# event-name: 第8回 グランCS
+# source: https://supersolenoid.jp/blog-entry-49494.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261213yhk-40qqq-4.jpg
+# status: partial
+# transcribed: claude 2026-12-14
+# note: メインは5段×8枚で40枚。名前の末尾が隠れたカードは見えた部分まで。GR12枚は名前が読めないので書いていない。PP-「P」と超次元サプライズ・ホールはCSの賞品のプロモ（20th Season PROMO）がデッキの横に置かれているので、デッキに入れていない
+4 大集合!アカネ&アサギ&コハク
+4 我竜塔第七層 ハッスル・キャッスル
+4 斬速
+4 覇道の決闘
+4 頂上連結 ロッド・ゾージア5th
+4 鬼修羅と跳次元の決断
+2 王道の革命 ドギラゴン
+2 流星のガイアッシュ・カイザー
+2 轟く跳躍 テ
+2 轟く邪道 レッドゾーン
+? 1
+2 音卿の精霊龍 ラフルル・ラブ
+2 切札混成 ド
+3 剣轟の団長 ドギラゴン王道
+超次元
+? 1
+1 時空のコスモ
+1 時空の王機ミル・アーマ
+? 1
+1 GQ 突
+1 芸魔温泉!
+2 モーニング・ABYFLHA・カイザー

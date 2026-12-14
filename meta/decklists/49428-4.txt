@@ -1,0 +1,24 @@
+# event: 49428
+# placement: 4
+# archetype: 赤単速攻
+# meta-archetype: 赤単速攻
+# player: 暁乃かえで
+# format: advance
+# rank: 4位
+# date: 2026-12-12
+# event-name: 第56回トレプラアメ横CS【アドバンス】
+# source: https://supersolenoid.jp/blog-entry-49428.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261212kad-11qqq-4.jpg
+# status: partial
+# transcribed: claude 2026-12-14
+# note: 扇形に重ねた写真で、束の境目と枚数は推定。名前は見えた部分まで。中央の禁断カードは特殊枠と見て書いていない。左下の超次元サプライズ・ホールとPP-「P」は賞品のプロモなのでデッキに入れていない
+4 魔誕獣ヤミノスト
+4 凶戦士
+4 ワンダブルな
+? 4
+4 楽蛇の虚 フミガルド
+4 悪名
+? 3
+? 1
+4 グレイト"S-駆"
+? 8

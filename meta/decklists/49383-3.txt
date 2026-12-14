@@ -1,0 +1,37 @@
+# event: 49383
+# placement: 3
+# archetype: 4Cモルト
+# meta-archetype: モルト
+# player: ツナ凹
+# format: advance
+# rank: 3位
+# date: 2026-12-09
+# event-name: 【アドバンス】ハレスリーCS~イブニング~
+# source: https://supersolenoid.jp/blog-entry-49383.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261206zit-48qqq-3.jpg
+# status: partial
+# transcribed: claude 2026-12-14
+# note: マット上の束で40枚。右側の別置きは超次元として扱い、PP-「P」と超次元サプライズ・ホールは賞品のプロモなのでデッキに入れていない。10コストの束と99コストの1枚は名前が読めない
+4 メンデルスゾーン
+4 爆龍覇 グレンリベット
+? 3
+3 インフェル星樹
+3 切札勝太&カツキング
+3 王道の革命 ドギラゴン
+2 炎龍覇 グレンアイラ
+3 ドラゴンズ・サイン
+? 1
+4 アーシー
+4 最終龍覇 グレンモルト
+2 音卿の精霊龍 ラフルル・ラブ
+1 時の法皇 ミラダンテXII
+2 剣轟の団長 ドギラゴン王道
+1 地封龍 ギャイア
+超次元
+1 邪帝斧 ボアロアックス
+1 真なる邪悪 ザ・デッドマン
+1 爆勇王剣 ラッシュ・キガハート
+1 熱血星龍 ガイギンガ
+1 猛烈将龍 ガイバーン
+1 爆熱王DX バトガイ銀河
+? 2

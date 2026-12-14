@@ -1,0 +1,26 @@
+# event: 49449
+# placement: 3
+# archetype: トリーヴァゴルギーオージャー
+# meta-archetype: ゴルギーオージャー
+# player: フユ
+# format: original
+# rank: 3位
+# date: 2026-12-12
+# event-name: 蛍CS in ブックオフイトーヨーカドー流山店
+# source: https://supersolenoid.jp/blog-entry-49449.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261212kad-33qqq-3.jpg
+# status: partial
+# transcribed: claude 2026-12-14
+# note: 左下のPP-「P」と裏向きの2枚は賞品・別置きと見てデッキに入れていない。メインは39枚までしか数えられず、1枚どこかを読み落としている。4段目の6枚は光って読めない。名前の頭が隠れたカードは見えた部分（DBで補う）
+4 ソウルサンライト コハク
+4 ジャスミンの地版
+4 大集合!アカネ&アサギ&コハク
+4 花合乱舞3000
+4 観覧!ホールインランド・ヘラクレス
+4 オフェシー
+3 轟絆合体 ゴルギーオージャー
+? 6
+3 華謳の精霊カンツォーネ
+1 ャバニカン
+1 エンドレス
+1 ヨカイル
