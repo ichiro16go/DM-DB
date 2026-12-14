@@ -1,0 +1,14 @@
+# event: 49382
+# placement: 2
+# archetype: トリーヴァゴルギーオージャー@シン
+# meta-archetype: ゴルギーオージャー
+# player: nkg
+# format: original
+# rank: 2位
+# date: 2026-12-09
+# event-name: 二本槍CSinポンポコ
+# source: https://supersolenoid.jp/blog-entry-49382.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261206zit-47qqq-2.jpg
+# status: unreadable
+# transcribed: claude 2026-12-14
+# note: 斜めから撮った写真で、ほとんどの名前と束の枚数が読めない

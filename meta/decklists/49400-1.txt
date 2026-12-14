@@ -1,0 +1,25 @@
+# event: 49400
+# placement: 1
+# archetype: デアリデモニオ
+# meta-archetype: デモニオ
+# player: ごみいち
+# format: original
+# rank: 優勝
+# date: 2026-12-10
+# event-name: flat- Championship 【オリジナル】 in 大須
+# source: https://supersolenoid.jp/blog-entry-49400.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261006tgb-0021qqq-1.png
+# status: partial
+# transcribed: claude 2026-12-14
+# note: 低解像度の画像。読めた名前だけ。シャオウガ系・地版・てでキングダム系は名前を確定できず
+4 カンゴク入道の巻
+? 4
+? 4
+? 4
+? 4
+? 4
+3 バクロ法師の封
+? 3
+3 一王二命三眼槍の封
+3 ロスト・チョイス
+? 4

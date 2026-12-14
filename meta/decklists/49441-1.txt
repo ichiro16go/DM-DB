@@ -1,0 +1,30 @@
+# event: 49441
+# placement: 1
+# archetype: トリーヴァ創世竜
+# meta-archetype: 創世竜
+# player: あっとん
+# format: original
+# rank: 優勝
+# date: 2026-12-12
+# event-name: DM小倉CC・オリジナル
+# source: https://supersolenoid.jp/blog-entry-49441.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261212kad-23qqq-1.jpg
+# status: partial
+# transcribed: claude 2026-12-14
+4 地龍神の魔陣
+1 我竜塔第七層 ハッスル・キャッスル
+4 バーリ騎士の心絵
+4 創世竜 Drache der Zen
+3 トラップの地版
+3 切札混成 光隼 蒼斬丸
+3 宇宙妖精エリンギ
+2 アトランティスの海幻
+1 マンハッタンの心絵
+4 ジャスミンの地版
+1 エメラルの海幻
+1 グレートブルーの海幻
+? 1
+1 レヴィヤの地版
+1 アルカディア・スパーク
+4 空間型無限収納ストラトパック
+2 ヨビニオン・トライブ

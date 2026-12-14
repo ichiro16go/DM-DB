@@ -1,0 +1,14 @@
+# event: 49464
+# placement: 3
+# archetype: デアリアトム
+# meta-archetype: アトム革命チェンジ
+# player: ユウツー
+# format: original
+# rank: 3位
+# date: 2026-12-13
+# event-name: 第96回フルコンプ大阪日本橋店デュエマCS【オリジナル】
+# source: https://supersolenoid.jp/blog-entry-49464.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261213uik-99qqq-3.jpg
+# status: unreadable
+# transcribed: claude 2026-12-14
+# note: 画像の解像度が低く、カード名が読めない
