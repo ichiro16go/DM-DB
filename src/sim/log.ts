@@ -3,11 +3,12 @@
  * shown, including draws and broken shields. Built by replaying the record, so each turn header
  * can show the board as it was.
  */
-import { abilityLabel, breaks } from "./abilities.js";
+import { abilityLabel } from "./abilities.js";
+import { effectiveBreaks } from "./actions.js";
 import { spellFaceOf } from "./cards.js";
 import { Game, type Event } from "./engine.js";
 import type { GameRecord } from "./runner.js";
-import { activeCard, cardOf, other, type GameState, type PlayerId } from "./state.js";
+import { cardOf, other, type GameState, type PlayerId } from "./state.js";
 
 export const END_REASON_LABEL = {
   directAttack: "とどめ（ダイレクトアタック）",
@@ -80,7 +81,7 @@ export function createEventFormatter() {
         ];
       }
       case "attack": {
-        const n = e.target === "player" ? breaks(activeCard(s, e.attacker), s.players[other(e.player)].shields.length) : 1;
+        const n = e.target === "player" ? effectiveBreaks(s, e.attacker, s.players[other(e.player)].shields.length) : 1;
         return [`  攻撃 ${name(s, e.attacker)}${n > 1 ? `（${n}枚ブレイク）` : ""} → ${e.target === "player" ? "プレイヤー" : name(s, e.target)}`];
       }
       case "block":
@@ -99,7 +100,7 @@ export function createEventFormatter() {
         const spellCost = sf ? sf.cost : c.cost;
         return [
           e.free
-            ? `    ${who(e.player)} が ${spellName} を唱える（S・トリガー、コストなし）`
+            ? `    ${who(e.player)} が ${spellName} を唱える（${e.reason === "oniEnd" ? "鬼エンド" : "S・トリガー"}、コストなし）`
             : `  呪文 ${spellName}（${spellCivs}・コスト${spellCost}）を唱える ← マナ ${manaLabel(s, e.mana)} をタップ`,
         ];
       }
@@ -131,16 +132,23 @@ export function createEventFormatter() {
         return [`      Zラッシュ：${name(s, e.iid)} がハイパーモード解放`];
       case "lock":
         return [`      ${who(e.player)} は呪文を唱えられない`];
+      case "costDiscount":
+        return [`      ${who(e.player)} の次の${e.civs ? `${civLabel(e.civs)}` : ""}召喚コスト -${e.amount}`];
       case "trigger":
         if (e.kind === "gStrike") return [`    G・ストライク ${name(s, e.iid)}（${who(e.player)}）`];
         if (cardOf(s, e.iid).type === "spell") return [`    S・トリガー ${name(s, e.iid)}（${who(e.player)}）`];
         return [`    S・トリガー ${name(s, e.iid)} を召喚（${who(e.player)}）`];
+      case "sBack":
+        return [`    S・バック：${name(s, e.discard)} を捨てて ${name(s, e.iid)} を実行（${who(e.player)}）`];
       case "exLife":
         if (!e.added) battleDestroyed.delete(e.iid);
         return [e.added ? `      EXライフ：山札の上から1枚をシールドに` : `      EXライフ：${name(s, e.iid)} のかわりにシールドを墓地へ`];
       case "gNeoSave":
         battleDestroyed.delete(e.iid);
         return [`      G-NEO進化：${name(s, e.iid)} のかわりに下のカード ${e.under.map((u) => name(s, u)).join("・")} ${MOVE_TO[e.to]}`];
+      case "leaveSave":
+        battleDestroyed.delete(e.iid);
+        return [`      身代わり：${name(s, e.iid)} のかわりに ${name(s, e.sacrifice)} を破壊（${who(e.player)}）`];
       case "save":
         return [`    シールド・セイバー ${name(s, e.iid)} を破壊してシールドを守る（${who(e.player)}）`];
       case "break":

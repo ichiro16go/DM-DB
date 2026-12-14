@@ -15,21 +15,28 @@
  * `state.prompt` when a choice is needed, phase "effect") and then runs the continuation.
  * Internal helpers only push; only the constructor and step() call pump().
  */
-import { breaks, has, hyperSoulAbilities } from "./abilities.js";
+import { has, hyperSoulAbilities } from "./abilities.js";
 import {
   attackTargets,
   blockersFor,
+  canUseOniEndCast,
   currentPower,
   dddPayment,
+  effectiveBreaks,
+  effectiveCreaturePayment,
+  effectiveHas,
   evoTargets,
+  isOniEnd,
   mustStillAttack,
   planPayment,
+  sBackCandidates,
   shieldSavers,
+  shieldTriggerLocked,
   spellsLocked,
   validPayment,
   type Action,
 } from "./actions.js";
-import { creaturePayment, spellFaceOf, type FacePayment, type SimCard } from "./cards.js";
+import { spellFaceOf, type Civ, type FacePayment, type SimCard } from "./cards.js";
 import { DEFAULT_CONFIG, type SimConfig } from "./config.js";
 import { candidates, matchesFilter } from "./effects/select.js";
 import type { Condition, Step, Trigger, Until } from "./effects/types.js";
@@ -44,12 +51,13 @@ import {
   type ExecFrame,
   type GameState,
   type Instance,
+  type MoveTo,
   type PendingAbility,
   type PlayerId,
   type PlayerState,
 } from "./state.js";
 
-export type MoveTo = "hand" | "mana" | "graveyard" | "deckBottom" | "shield" | "battle";
+export type { MoveTo };
 
 export type Event =
   | { t: "start"; first: PlayerId }
@@ -57,14 +65,16 @@ export type Event =
   | { t: "draw"; player: PlayerId; iid: number }
   | { t: "charge"; player: PlayerId; iid: number; tapped: boolean }
   | { t: "summon"; player: PlayerId; iid: number; mana: number[]; on?: number; ddd?: boolean }
-  | { t: "cast"; player: PlayerId; iid: number; mana: number[]; free: boolean }
+  | { t: "cast"; player: PlayerId; iid: number; mana: number[]; free: boolean; reason?: "trigger" | "oniEnd" }
   | { t: "attack"; player: PlayerId; attacker: number; target: "player" | number }
   | { t: "block"; player: PlayerId; blocker: number; attacker: number }
   | { t: "battle"; attacker: number; defender: number; attackerPower: number; defenderPower: number; destroyed: number[]; slain: number[] }
   | { t: "break"; player: PlayerId; iid: number; index: number; shieldsLeft: number }
   | { t: "trigger"; player: PlayerId; iid: number; kind?: "gStrike" }
+  | { t: "sBack"; player: PlayerId; iid: number; discard: number }
   | { t: "exLife"; iid: number; shield: number; added: boolean } // added: shield made on entering; else it left instead of the creature
   | { t: "gNeoSave"; iid: number; under: number[]; to: MoveTo } // G-NEO進化: under-cards left instead of the creature
+  | { t: "leaveSave"; player: PlayerId; iid: number; sacrifice: number } // アーテル等: sacrifice another creature instead of leaving
   | { t: "save"; player: PlayerId; iid: number } // シールド・セイバー destroyed instead of a shield
   | { t: "ability"; player: PlayerId; source: number; spell: boolean; skipped?: boolean }
   | { t: "move"; iid: number; to: MoveTo; reason: "destroy" | "effect" }
@@ -73,6 +83,7 @@ export type Event =
   | { t: "modifier"; iid: number; kind: "power" | "cannotAttack" | "cannotBlock" | "speedAttacker" | "skipUntap"; plus?: number }
   | { t: "hyper"; iid: number }
   | { t: "lock"; player: PlayerId; kind: "cannotCastSpells" }
+  | { t: "costDiscount"; player: PlayerId; amount: number; civs?: Civ[] }
   | { t: "pass"; player: PlayerId; phase: "charge" | "main" | "attack" }
   | { t: "end"; winner: PlayerId | null; reason: EndReason };
 
@@ -137,6 +148,10 @@ export class Game {
       continuations: [],
       modifiers: [],
       playerLocks: [],
+      costDiscounts: [],
+      pendingSBacks: [],
+      pendingLeaveSaves: [],
+      graveAddedThisTurn: [false, false],
       chain: 0,
       attackedThisTurn: false,
       nextAbilityId: 1,
@@ -212,8 +227,32 @@ export class Game {
     else pl[w.zone] = pl[w.zone].filter((x) => x !== iid);
   }
 
-  private manaEntersTapped(card: SimCard) {
-    return (this.state.config.multicolorManaTapped && card.civs.length > 1) || has(card, "manaTapped");
+  private manaEntersTapped(card: SimCard, owner: PlayerId) {
+    if ((this.state.config.multicolorManaTapped && card.civs.length > 1) || has(card, "manaTapped")) return true;
+    const opp = other(owner);
+    return this.state.players[opp].battle.some((c) =>
+      activeCard(this.state, c.iid).abilities.some((a) => a.kind === "oppEntersTapped" && a.mana),
+    );
+  }
+
+  /** Trigger 「各ターンはじめて、カードがどこからでも相手の墓地に置かれた時」 when a card enters `owner`'s graveyard. */
+  private onGraveAdded(owner: PlayerId) {
+    const s = this.state;
+    if (s.graveAddedThisTurn[owner]) return;
+    s.graveAddedThisTurn[owner] = true;
+    const opp = other(owner);
+    for (const c of s.players[opp].battle) {
+      this.queueTriggers(c.iid, "oppGraveAdded");
+    }
+  }
+
+  /** State-based rule: any battle-zone creature whose current power is <= 0 is destroyed. */
+  private checkZeroPower() {
+    const s = this.state;
+    for (const p of [0, 1] as PlayerId[]) {
+      const dead = s.players[p].battle.filter((c) => currentPower(s, c.iid, false) <= 0).map((c) => c.iid);
+      for (const iid of dead) this.destroy(iid);
+    }
   }
 
   /** Zラッシュ: whenever any shield leaves, unlock hyper mode on all Zラッシュ creatures until their owner's next turn start. */
@@ -271,16 +310,24 @@ export class Game {
    * and opponent's 「相手のクリーチャーが出た時」 abilities.
    * Returns false if a replacement effect redirected it to mana or graveyard instead.
    */
-  private enter(owner: PlayerId, iid: number, on?: number): boolean {
+  private enter(owner: PlayerId, iid: number, on?: number, opts?: { summoned?: boolean; tapped?: boolean }): boolean {
     const s = this.state;
     const repl = this.enterReplacement(owner, iid);
     if (repl) {
       const pl = s.players[owner];
-      if (repl === "mana") pl.mana.push({ iid, tapped: this.manaEntersTapped(cardOf(s, iid)) });
-      else pl.graveyard.push(iid);
+      if (repl === "mana") pl.mana.push({ iid, tapped: this.manaEntersTapped(cardOf(s, iid), owner) });
+      else {
+        pl.graveyard.push(iid);
+        this.onGraveAdded(owner);
+      }
       this.emit({ t: "move", iid, to: repl, reason: "effect" });
       return false;
     }
+    const opp = other(owner);
+    const oppBattleTap = s.players[opp].battle.some((c) =>
+      activeCard(s, c.iid).abilities.some((a) => a.kind === "oppEntersTapped" && a.battle),
+    );
+    const enterTapped = !!opts?.tapped || oppBattleTap;
     // ジャストダイバー: protected until the start of its owner's next turn
     const protectedUntilTurn = has(cardOf(s, iid), "justDiver") ? s.turn + (s.active === owner ? 2 : 1) : undefined;
     let creature: GameState["players"][0]["battle"][0];
@@ -291,7 +338,7 @@ export class Game {
         const under = [base.iid, ...(base.under ?? [])];
         creature = {
           iid,
-          tapped: base.tapped,
+          tapped: base.tapped || enterTapped,
           enteredTurn: s.turn,
           under,
           ...(protectedUntilTurn ? { protectedUntilTurn } : {}),
@@ -299,11 +346,11 @@ export class Game {
         s.players[owner].battle[idx] = creature;
         if (s.pendingAttack?.attacker === base.iid) s.pendingAttack.attacker = iid;
       } else {
-        creature = { iid, tapped: false, enteredTurn: s.turn, ...(protectedUntilTurn ? { protectedUntilTurn } : {}) };
+        creature = { iid, tapped: enterTapped, enteredTurn: s.turn, ...(protectedUntilTurn ? { protectedUntilTurn } : {}) };
         s.players[owner].battle.push(creature);
       }
     } else {
-      creature = { iid, tapped: false, enteredTurn: s.turn, ...(protectedUntilTurn ? { protectedUntilTurn } : {}) };
+      creature = { iid, tapped: enterTapped, enteredTurn: s.turn, ...(protectedUntilTurn ? { protectedUntilTurn } : {}) };
       s.players[owner].battle.push(creature);
     }
     // EXライフ: the top card of the deck becomes a shield linked to this creature (unless shield adding is blocked)
@@ -318,14 +365,16 @@ export class Game {
       }
     }
     this.queueTriggers(iid, "enter");
-    // Queue opponent's 「相手のクリーチャーが出た時」 triggers (e.g. ミクセル / コットン)
-    const opp = other(owner);
+    // Queue opponent's 「相手のクリーチャーが出た時」 triggers (e.g. ミクセル / コットン / ゲドウ大権現)
     const enteredCost = cardOf(s, iid).cost;
     const ownerMana = s.players[owner].mana.length;
+    const summoned = opts?.summoned ?? false;
     for (const oc of s.players[opp].battle) {
-      for (const a of cardOf(s, oc.iid).abilities) {
+      for (const a of activeCard(s, oc.iid).abilities) {
         if (a.kind === "triggered" && a.when === "oppEnter") {
           if (a.costOverMana && enteredCost <= ownerMana) continue;
+          if (a.oppTurnOnly && s.active !== owner) continue;
+          if (a.nonSummonOnly && summoned) continue;
           s.queue.push({
             id: s.nextAbilityId++,
             controller: opp,
@@ -343,9 +392,9 @@ export class Game {
 
   /**
    * Move a card to a zone of its owner. Every effect-driven move goes through here.
-   * Returns false when the card is not where it can be moved from (e.g. already gone).
+   * Returns false when the card is not where it can be moved from (e.g. already gone) or deferred by a replacement.
    */
-  private move(iid: number, to: MoveTo, reason: "destroy" | "effect" = "effect"): boolean {
+  private move(iid: number, to: MoveTo, reason: "destroy" | "effect" = "effect", opts?: { skipLeaveSave?: boolean; tapped?: boolean }): boolean {
     const s = this.state;
     const w = this.locate(iid);
     if (!w) return false;
@@ -353,6 +402,8 @@ export class Game {
     const card = cardOf(s, iid);
     if (to === "battle" && card.type !== "creature") return false;
     if (to === "shield" && this.shieldAddBlocked(owner)) return false;
+    const leavingCard = w.zone === "battle" ? activeCard(s, iid) : card;
+    const leavingUnder = w.zone === "battle" ? (s.players[w.player].battle.find((x) => x.iid === iid)?.under ?? []) : [];
     if (w.zone === "battle") {
       const c = s.players[w.player].battle.find((x) => x.iid === iid)!;
       // G-NEO進化: when leaving while cards are underneath, all under-cards leave to `to` instead
@@ -372,12 +423,22 @@ export class Game {
           s.players[w.player].shields = s.players[w.player].shields.filter((x) => x !== shield);
           s.players[w.player].graveyard.push(shield);
           this.emit({ t: "exLife", iid, shield, added: false });
+          this.onGraveAdded(w.player);
           this.onShieldLeft();
           return false;
         }
       }
+      // 離れる時、かわりに自分の他のクリーチャーを1体破壊してもよい (アーテル・ゴルギーニ)
+      if (
+        !opts?.skipLeaveSave &&
+        has(leavingCard, "leaveReplaceSacrifice") &&
+        currentPower(s, iid, false) > 0 &&
+        s.players[w.player].battle.some((x) => x.iid !== iid)
+      ) {
+        s.pendingLeaveSaves.push({ player: w.player, iid, to, reason });
+        return false;
+      }
     }
-    const leavingUnder = w.zone === "battle" ? (s.players[w.player].battle.find((x) => x.iid === iid)?.under ?? []) : [];
     this.removeFrom(w, iid);
     const pl = s.players[owner];
     switch (to) {
@@ -385,10 +446,11 @@ export class Game {
         pl.hand.push(iid);
         break;
       case "mana":
-        pl.mana.push({ iid, tapped: this.manaEntersTapped(card) });
+        pl.mana.push({ iid, tapped: this.manaEntersTapped(card, owner) });
         break;
       case "graveyard":
         pl.graveyard.push(iid);
+        this.onGraveAdded(owner);
         break;
       case "deckBottom":
         pl.deck.push(iid);
@@ -398,7 +460,7 @@ export class Game {
         this.onShieldAdded(owner);
         break;
       case "battle": {
-        const entered = this.enter(owner, iid);
+        const entered = this.enter(owner, iid, undefined, { summoned: false, tapped: opts?.tapped });
         if (!entered) {
           if (w.zone === "deck") this.checkDeckOut(w.player);
           return true;
@@ -408,8 +470,13 @@ export class Game {
     }
     for (const u of leavingUnder) this.putIntoZone(s.instances[u]!.owner, u, to === "battle" ? "graveyard" : to);
     if (w.zone !== "resolving") this.emit({ t: "move", iid, to, reason });
-    if (w.zone === "shields") this.onShieldLeft();
-    if (reason === "destroy" && w.zone === "battle") this.queueTriggers(iid, "destroyed");
+    if (w.zone === "shields") {
+      this.onShieldLeft();
+      if (to === "hand" && sBackCandidates(s, owner, iid).length > 0) {
+        s.pendingSBacks.push({ player: owner, shield: iid });
+      }
+    }
+    if (reason === "destroy" && w.zone === "battle") this.queueTriggers(iid, "destroyed", leavingCard, leavingUnder);
     if (w.zone === "deck") this.checkDeckOut(w.player);
     return true;
   }
@@ -422,20 +489,25 @@ export class Game {
         pl.hand.push(iid);
         break;
       case "mana":
-        pl.mana.push({ iid, tapped: this.manaEntersTapped(card) });
+        pl.mana.push({ iid, tapped: this.manaEntersTapped(card, owner) });
         break;
       case "graveyard":
         pl.graveyard.push(iid);
+        this.onGraveAdded(owner);
         break;
       case "deckBottom":
         pl.deck.push(iid);
         break;
       case "shield":
         if (!this.shieldAddBlocked(owner)) pl.shields.push(iid);
-        else pl.graveyard.push(iid);
+        else {
+          pl.graveyard.push(iid);
+          this.onGraveAdded(owner);
+        }
         break;
       case "battle":
         pl.graveyard.push(iid);
+        this.onGraveAdded(owner);
         break;
     }
   }
@@ -459,20 +531,20 @@ export class Game {
   /** Battle: compare battle powers; lower is destroyed, equal destroys both; then スレイヤー. */
   private battle(attacker: number, defender: number, attacking: boolean) {
     const s = this.state;
-    const a = activeCard(s, attacker);
-    const d = activeCard(s, defender);
     const ap = currentPower(s, attacker, attacking);
     const dp = currentPower(s, defender, false);
+    const aSlayer = effectiveHas(s, attacker, "slayer");
+    const dSlayer = effectiveHas(s, defender, "slayer");
     const destroyed = ap > dp ? [defender] : ap < dp ? [attacker] : [attacker, defender];
     // スレイヤー: after the battle, destroy the creature it battled (win or lose, even if it survived via EXライフ)
     const slain: number[] = [];
-    if (has(a, "slayer") && !destroyed.includes(defender)) slain.push(defender);
-    if (has(d, "slayer") && !destroyed.includes(attacker)) slain.push(attacker);
+    if (aSlayer && !destroyed.includes(defender)) slain.push(defender);
+    if (dSlayer && !destroyed.includes(attacker)) slain.push(attacker);
     this.emit({ t: "battle", attacker, defender, attackerPower: ap, defenderPower: dp, destroyed, slain });
     for (const iid of destroyed) this.destroy(iid);
     // After battle destruction resolves (including EXライフ replacement), apply スレイヤー to any surviving opponent.
-    if (has(a, "slayer") && this.locate(defender)?.zone === "battle") this.destroy(defender);
-    if (has(d, "slayer") && this.locate(attacker)?.zone === "battle") this.destroy(attacker);
+    if (aSlayer && this.locate(defender)?.zone === "battle") this.destroy(defender);
+    if (dSlayer && this.locate(attacker)?.zone === "battle") this.destroy(attacker);
   }
 
   // ---------------------------------------------------------------- abilities
@@ -487,16 +559,19 @@ export class Game {
         return s.players[controller].shields.length > s.players[opp].shields.length;
       case "noAttackThisTurn":
         return !s.attackedThisTurn;
+      case "oniEnd":
+        return isOniEnd(s);
     }
   }
 
-  private queueTriggers(iid: number, when: Trigger) {
+  private queueTriggers(iid: number, when: Trigger, cardOverride?: SimCard, underOverride?: number[]) {
     const s = this.state;
     const owner = s.instances[iid]!.owner;
     const battleC = s.players[owner].battle.find((c) => c.iid === iid);
+    const under = underOverride ?? battleC?.under ?? [];
     const allAbilities = [
-      ...activeCard(s, iid).abilities,
-      ...(battleC?.under ?? []).flatMap((u) => hyperSoulAbilities(cardOf(s, u))),
+      ...(cardOverride ?? activeCard(s, iid)).abilities,
+      ...under.flatMap((u) => hyperSoulAbilities(cardOf(s, u))),
     ];
     for (const a of allAbilities)
       if (a.kind === "triggered" && a.when === when) {
@@ -529,6 +604,34 @@ export class Game {
   private pump() {
     const s = this.state;
     while (!this.over) {
+      // Pending leave-replacement choices (e.g. アーテル・ゴルギーニ)
+      while (s.pendingLeaveSaves.length > 0) {
+        const ls = s.pendingLeaveSaves[0]!;
+        if (this.locate(ls.iid)?.zone !== "battle") {
+          s.pendingLeaveSaves.shift();
+          continue;
+        }
+        const hasOther = s.players[ls.player].battle.some((c) => c.iid !== ls.iid);
+        if (!hasOther || currentPower(s, ls.iid, false) <= 0) {
+          s.pendingLeaveSaves.shift();
+          this.move(ls.iid, ls.to, ls.reason, { skipLeaveSave: true });
+          continue;
+        }
+        s.phase = "leaveSave";
+        s.decider = ls.player;
+        return;
+      }
+      // Pending S・バック choices (e.g. ゲドウ大権現)
+      while (s.pendingSBacks.length > 0) {
+        const sb = s.pendingSBacks[0]!;
+        if (!s.players[sb.player].hand.includes(sb.shield) || sBackCandidates(s, sb.player, sb.shield).length === 0) {
+          s.pendingSBacks.shift();
+          continue;
+        }
+        s.phase = "sBack";
+        s.decider = sb.player;
+        return;
+      }
       if (s.prompt) {
         s.phase = "effect";
         s.decider = s.prompt.player;
@@ -545,7 +648,7 @@ export class Game {
       const c = s.continuations.pop();
       if (!c) return;
       this.runContinuation(c);
-      if (s.phase === "ddd") return;
+      if (s.phase === "ddd" || s.phase === "counter") return;
     }
   }
 
@@ -612,6 +715,24 @@ export class Game {
     while (f.pc < f.steps.length && !this.over) {
       const st = f.steps[f.pc]!;
       if (st.optional && !f.answered) {
+        // Skip pointless optional prompts when no valid target exists (e.g. 0 shields, or self no longer in graveyard)
+        if (st.op === "select") {
+          const chooser = st.chooser === "opponent" ? other(ctl) : ctl;
+          if (candidates(s, st.from, ctl, chooser, f.ability.source, f.vars).length === 0) {
+            if (st.abortOnDecline) {
+              this.endExec();
+              return;
+            }
+            f.pc += 1;
+            f.answered = false;
+            continue;
+          }
+        }
+        if (st.op === "toBattle" && st.target === "self" && this.locate(f.ability.source)?.zone !== "graveyard") {
+          f.pc += 1;
+          f.answered = false;
+          continue;
+        }
         s.prompt = { type: "optional", player: ctl, what: st.op };
         return;
       }
@@ -620,6 +741,7 @@ export class Game {
       if (r === "again") continue;
       f.pc += 1;
       f.answered = false;
+      if (s.pendingLeaveSaves.length > 0 || s.pendingSBacks.length > 0) return;
     }
     if (!this.over) this.endExec();
   }
@@ -643,6 +765,10 @@ export class Game {
       case "select": {
         const chooser = st.chooser === "opponent" ? other(ctl) : ctl;
         const cands = candidates(s, st.from, ctl, chooser, src, f.vars);
+        if (cands.length === 0) {
+          f.vars[st.as] = [];
+          return "done";
+        }
         const n = st.count === "all" ? cands.length : Math.min(st.count, cands.length);
         if (st.random) {
           const pool = [...cands];
@@ -666,6 +792,41 @@ export class Game {
         return "wait";
       }
       case "lookTop": {
+        if (st.millFirst) {
+          const milled: number[] = [];
+          for (let i = 0; i < st.n && !this.over; i++) {
+            const top = s.players[ctl].deck[0];
+            if (top === undefined) break;
+            milled.push(top);
+            this.move(top, "graveyard");
+          }
+          if (this.over) return "done";
+          const cands = milled.filter(
+            (iid) => s.players[ctl].graveyard.includes(iid) && matchesFilter(s, iid, ctl, "graveyard", st.filter ?? {}, ctl, src, f.vars),
+          );
+          const max = Math.min(st.count, cands.length);
+          if (max === 0) {
+            f.vars[st.as] = [];
+            return "done";
+          }
+          if (!st.upTo && cands.length <= max) {
+            f.vars[st.as] = cands.slice(0, max);
+            for (const iid of f.vars[st.as]!) this.move(iid, st.to);
+            return "done";
+          }
+          s.prompt = {
+            type: "pick",
+            player: ctl,
+            as: st.as,
+            candidates: cands,
+            picked: [],
+            min: st.upTo ? 0 : max,
+            max,
+            reveal: true,
+            lookTop: { looked: [], to: st.to, rest: st.rest },
+          };
+          return "wait";
+        }
         const looked = s.players[ctl].deck.slice(0, st.n);
         const cands = looked.filter((iid) => matchesFilter(s, iid, ctl, "deck", st.filter ?? {}, ctl, src, f.vars));
         const max = Math.min(st.count, cands.length);
@@ -690,8 +851,14 @@ export class Game {
       case "destroy":
         for (const iid of this.refs(f, st.target)) this.destroy(iid);
         return "done";
+      case "toBattle": {
+        for (const iid of this.refs(f, st.target)) {
+          if (st.target === "self" && this.locate(iid)?.zone !== "graveyard") continue;
+          this.move(iid, "battle", "effect", { tapped: st.tapped });
+        }
+        return "done";
+      }
       case "toHand":
-      case "toBattle":
       case "toMana":
       case "toGraveyard":
       case "toDeckBottom":
@@ -699,7 +866,6 @@ export class Game {
         const to = (
           {
             toHand: "hand",
-            toBattle: "battle",
             toMana: "mana",
             toGraveyard: "graveyard",
             toDeckBottom: "deckBottom",
@@ -727,10 +893,18 @@ export class Game {
       case "draw":
         for (let i = 0; i < st.n && !this.over; i++) this.draw(ctl);
         return "done";
-      case "mill":
+      case "mill": {
+        const targetP = st.player === "opponent" ? other(ctl) : ctl;
+        for (let i = 0; i < st.n && !this.over; i++) {
+          const top = s.players[targetP].deck[0];
+          if (top === undefined) break;
+          this.move(top, "graveyard");
+        }
+        return "done";
+      }
       case "manaFromDeck":
       case "shieldFromDeck": {
-        const to = ({ mill: "graveyard", manaFromDeck: "mana", shieldFromDeck: "shield" } as const)[st.op];
+        const to = ({ manaFromDeck: "mana", shieldFromDeck: "shield" } as const)[st.op];
         for (let i = 0; i < st.n && !this.over; i++) {
           const top = s.players[ctl].deck[0];
           if (top === undefined) break;
@@ -760,10 +934,12 @@ export class Game {
         return "again";
       }
       case "battle": {
-        const me = this.locate(src);
+        const fighter = st.fighter ? this.refs(f, st.fighter)[0] : src;
         const target = this.refs(f, st.target)[0];
-        if (me?.zone !== "battle" || target === undefined || this.locate(target)?.zone !== "battle") return "done";
-        this.battle(src, target, false);
+        if (fighter === undefined || target === undefined || this.locate(fighter)?.zone !== "battle" || this.locate(target)?.zone !== "battle") {
+          return "done";
+        }
+        this.battle(fighter, target, false);
         return "done";
       }
       case "power":
@@ -772,7 +948,19 @@ export class Game {
           s.modifiers.push({ iid, kind: "power", plus: st.plus, expires: this.expiry(ctl, st.until) });
           this.emit({ t: "modifier", iid, kind: "power", plus: st.plus });
         }
+        if (st.plus < 0) this.checkZeroPower();
         return "done";
+      case "costDiscount": {
+        s.costDiscounts.push({
+          player: ctl,
+          amount: st.amount,
+          ...(st.civs ? { civs: st.civs } : {}),
+          expires: { turn: s.turn, at: "end" },
+          once: st.once,
+        });
+        this.emit({ t: "costDiscount", player: ctl, amount: st.amount, ...(st.civs ? { civs: st.civs } : {}) });
+        return "done";
+      }
       case "speedAttacker":
         for (const iid of this.refs(f, st.target)) {
           if (this.locate(iid)?.zone !== "battle") continue;
@@ -827,6 +1015,7 @@ export class Game {
     const pl = s.players[p];
     pl.chargesThisTurn = 0;
     s.attackedThisTurn = false;
+    s.graveAddedThisTurn = [false, false];
     this.emit({ t: "turn", turn: s.turn, player: p });
     for (const m of pl.mana) m.tapped = false;
     for (const c of pl.battle) {
@@ -883,6 +1072,14 @@ export class Game {
         s.decider = s.active;
         return;
       }
+      case "counterStep": {
+        const dec = s.players[c.player];
+        const canCounter = dec.hand.some((iid) => canUseOniEndCast(s, c.player, iid));
+        if (!canCounter) return;
+        s.phase = "counter";
+        s.decider = c.player;
+        return;
+      }
       case "afterAttack": {
         const pa = s.pendingAttack!;
         const attackerHere = s.players[s.active].battle.some((c) => c.iid === pa.attacker);
@@ -912,6 +1109,7 @@ export class Game {
       case "nextTurn":
         s.modifiers = s.modifiers.filter((m) => !(m.expires.at === "end" && m.expires.turn <= s.turn)); // 「このターン」 ends
         s.playerLocks = s.playerLocks.filter((l) => !(l.expires.at === "end" && l.expires.turn <= s.turn));
+        s.costDiscounts = s.costDiscounts.filter((d) => !(d.expires.at === "end" && d.expires.turn <= s.turn));
         return this.beginTurn(other(s.active));
     }
   }
@@ -925,7 +1123,8 @@ export class Game {
   /** Break one shield (into its owner's hand). */
   private breakOne(index: number) {
     const s = this.state;
-    const opp = s.players[other(s.active)];
+    const oppId = other(s.active);
+    const opp = s.players[oppId];
     const [iid] = opp.shields.splice(index, 1);
     opp.hand.push(iid!);
     const pb = s.pendingBreak!;
@@ -933,6 +1132,9 @@ export class Game {
     pb.remaining -= 1;
     this.emit({ t: "break", player: s.active, iid: iid!, index, shieldsLeft: opp.shields.length });
     this.onShieldLeft();
+    if (sBackCandidates(s, oppId, iid!).length > 0) {
+      s.pendingSBacks.push({ player: oppId, shield: iid! });
+    }
     this.afterBreak();
   }
 
@@ -948,10 +1150,11 @@ export class Game {
     const hasShieldAbility = (iid: number) => {
       const c = cardOf(s, iid);
       const sf = spellFaceOf(c);
+      const stLocked = shieldTriggerLocked(s, c);
       return (
-        has(c, "shieldTrigger") ||
+        (!stLocked && has(c, "shieldTrigger")) ||
         has(c, "gStrike") ||
-        (sf !== null && sf.abilities.some((a) => a.kind === "shieldTrigger" || a.kind === "gStrike"))
+        (sf !== null && sf.abilities.some((a) => (!stLocked && a.kind === "shieldTrigger") || a.kind === "gStrike"))
       );
     };
     const triggers = pb.broken.filter((x) => opp.hand.includes(x) && hasShieldAbility(x));
@@ -975,7 +1178,7 @@ export class Game {
       return;
     }
     if (opp.shields.length === 0) return this.finish(s.active, "directAttack");
-    s.pendingBreak = { attacker, remaining: breaks(activeCard(s, attacker), opp.shields.length, currentPower(s, attacker, true)), broken: [] };
+    s.pendingBreak = { attacker, remaining: effectiveBreaks(s, attacker, opp.shields.length, currentPower(s, attacker, true)), broken: [] };
     s.phase = "breakShield";
     s.decider = s.active;
   }
@@ -1013,7 +1216,7 @@ export class Game {
         const i = me.hand.indexOf(a.iid);
         if (i < 0) bad("card not in hand");
         me.hand.splice(i, 1);
-        const tapped = this.manaEntersTapped(cardOf(s, a.iid));
+        const tapped = this.manaEntersTapped(cardOf(s, a.iid), p);
         me.mana.push({ iid: a.iid, tapped });
         me.chargesThisTurn += 1;
         this.emit({ t: "charge", player: p, iid: a.iid, tapped });
@@ -1035,11 +1238,15 @@ export class Game {
         if (a.type === "summon" && a.on !== undefined && !evoTargets(s, p, card).includes(a.on)) bad("invalid evolution target");
         if (a.type === "cast" && !sf) bad("not a spell");
         if (a.type === "cast" && spellsLocked(s, p, sf!.cost)) bad("cannot cast spells");
-        const payment = a.type === "summon" ? creaturePayment(card) : sf!;
+        const payment = a.type === "summon" ? effectiveCreaturePayment(s, p, card) : sf!;
         const mana = this.pay(p, payment, a.type === "cast" ? sf!.name : card.name, a.mana, bad);
         me.hand = me.hand.filter((x) => x !== a.iid);
         if (a.type === "summon") {
-          const entered = this.enter(p, a.iid, a.on);
+          // Consume matching one-shot cost discounts (e.g. 鬼寄せの術)
+          s.costDiscounts = s.costDiscounts.filter(
+            (d) => !(d.once && d.player === p && (!d.civs || d.civs.some((c) => payment.civs.includes(c)))),
+          );
+          const entered = this.enter(p, a.iid, a.on, { summoned: true });
           if (entered) this.emit({ t: "summon", player: p, iid: a.iid, mana, ...(a.on !== undefined ? { on: a.on } : {}) });
         } else {
           me.resolving.push(a.iid);
@@ -1064,6 +1271,8 @@ export class Game {
         s.pendingAttack = { attacker: a.attacker, target: a.target };
         this.queueTriggers(a.attacker, "attack");
         s.continuations.push({ k: "afterAttack" });
+        s.continuations.push({ k: "counterStep", player: other(p) });
+        s.continuations.push({ k: "counterStep", player: p });
         s.continuations.push({ k: "dddStep" });
         return this.pump();
       }
@@ -1076,13 +1285,78 @@ export class Game {
         if (a.on !== undefined && !evoTargets(s, p, card).includes(a.on)) bad("invalid evolution target");
         const mana = this.pay(p, pay!, card.name, a.mana, bad);
         me.hand = me.hand.filter((x) => x !== a.iid);
-        const entered = this.enter(p, a.iid, a.on);
+        const entered = this.enter(p, a.iid, a.on, { summoned: true });
         if (entered) this.emit({ t: "summon", player: p, iid: a.iid, mana, ...(a.on !== undefined ? { on: a.on } : {}), ddd: true });
         s.continuations.push({ k: "dddStep" });
         return this.pump();
       }
       case "doneDdd": {
         if (s.phase !== "ddd") bad("not in D・D・D step");
+        return this.pump();
+      }
+      case "useCounter": {
+        if (s.phase !== "counter") bad("not in counter step");
+        const dec = s.decider;
+        const decPl = s.players[dec];
+        if (!decPl.hand.includes(a.iid) || !canUseOniEndCast(s, dec, a.iid)) bad("cannot use counter spell");
+        decPl.hand = decPl.hand.filter((x) => x !== a.iid);
+        decPl.resolving.push(a.iid);
+        this.emit({ t: "cast", player: dec, iid: a.iid, mana: [], free: true, reason: "oniEnd" });
+        this.queueSpell(dec, a.iid);
+        s.continuations.push({ k: "counterStep", player: dec });
+        return this.pump();
+      }
+      case "doneCounter": {
+        if (s.phase !== "counter") bad("not in counter step");
+        return this.pump();
+      }
+      case "useSBack": {
+        if (s.phase !== "sBack") bad("not in S・バック step");
+        const pending = s.pendingSBacks[0];
+        if (!pending || pending.shield !== a.discard || !sBackCandidates(s, pending.player, pending.shield).includes(a.iid)) {
+          return bad("invalid S・バック");
+        }
+        s.pendingSBacks.shift();
+        const dec = pending.player;
+        const decPl = s.players[dec];
+        // Discard the shield card instead of keeping it in hand
+        decPl.hand = decPl.hand.filter((x) => x !== a.discard && x !== a.iid);
+        s.pendingTriggers = s.pendingTriggers.filter((x) => x !== a.discard);
+        decPl.graveyard.push(a.discard);
+        this.emit({ t: "sBack", player: dec, iid: a.iid, discard: a.discard });
+        this.onGraveAdded(dec);
+        const card = cardOf(s, a.iid);
+        if (card.type === "creature") {
+          this.enter(dec, a.iid, undefined, { summoned: true });
+        } else {
+          decPl.resolving.push(a.iid);
+          this.emit({ t: "cast", player: dec, iid: a.iid, mana: [], free: true });
+          this.queueSpell(dec, a.iid);
+        }
+        return this.pump();
+      }
+      case "noSBack": {
+        if (s.phase !== "sBack") bad("not in S・バック step");
+        s.pendingSBacks.shift();
+        return this.pump();
+      }
+      case "leaveSave": {
+        if (s.phase !== "leaveSave") bad("not in leaveSave step");
+        const pending = s.pendingLeaveSaves[0];
+        if (!pending || a.sacrifice === pending.iid || !s.players[pending.player].battle.some((c) => c.iid === a.sacrifice)) {
+          return bad("invalid leaveSave sacrifice");
+        }
+        s.pendingLeaveSaves.shift();
+        this.emit({ t: "leaveSave", player: pending.player, iid: pending.iid, sacrifice: a.sacrifice });
+        this.destroy(a.sacrifice);
+        return this.pump();
+      }
+      case "noLeaveSave": {
+        if (s.phase !== "leaveSave") bad("not in leaveSave step");
+        const pending = s.pendingLeaveSaves.shift();
+        if (pending && this.locate(pending.iid)?.zone === "battle") {
+          this.move(pending.iid, pending.to, pending.reason, { skipLeaveSave: true });
+        }
         return this.pump();
       }
       case "block": {
@@ -1142,12 +1416,16 @@ export class Game {
         if (!opp.hand.includes(a.iid)) bad("card not in hand");
         const card = cardOf(s, a.iid);
         const sf = spellFaceOf(card);
-        const cSt = card.type === "creature" && has(card, "shieldTrigger");
-        const sSt = sf !== null && sf.abilities.some((x) => x.kind === "shieldTrigger");
+        const stLocked = shieldTriggerLocked(s, card);
+        const cSt = !stLocked && card.type === "creature" && has(card, "shieldTrigger");
+        const sSt = !stLocked && sf !== null && sf.abilities.some((x) => x.kind === "shieldTrigger");
         const defender = other(p);
         s.pendingTriggers = s.pendingTriggers.filter((x) => x !== a.iid);
         if (!cSt && !sSt) {
           // G・ストライク: the card stays in the hand; choose an attacker's creature that cannot attack this turn
+          if (!has(card, "gStrike") && !(sf && sf.abilities.some((x) => x.kind === "gStrike"))) {
+            bad("S・トリガー is locked");
+          }
           this.emit({ t: "trigger", player: defender, iid: a.iid, kind: "gStrike" });
           s.queue.push({ id: s.nextAbilityId++, controller: defender, source: a.iid, spell: false, optional: false, effect: G_STRIKE });
         } else {
@@ -1159,10 +1437,10 @@ export class Game {
             if (spellsLocked(s, defender, sf?.cost)) bad("cannot cast spells");
             // S・トリガー spell: cast for free
             opp.resolving.push(a.iid);
-            this.emit({ t: "cast", player: defender, iid: a.iid, mana: [], free: true });
+            this.emit({ t: "cast", player: defender, iid: a.iid, mana: [], free: true, reason: "trigger" });
             this.queueSpell(defender, a.iid, bonus);
           } else {
-            this.enter(defender, a.iid);
+            this.enter(defender, a.iid, undefined, { summoned: true });
             if (bonus) s.queue.push({ id: s.nextAbilityId++, controller: defender, source: a.iid, spell: false, optional: false, effect: bonus });
           }
         }

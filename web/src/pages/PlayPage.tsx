@@ -32,7 +32,20 @@ function makeAi(preset: AiPreset): Agent {
   return ismctsAgent({ budget });
 }
 
-const PASS_TYPES = new Set<Action["type"]>(["skipCharge", "endMain", "endAttack", "doneDdd", "noBlock", "noSave", "doneTriggers", "donePicking", "no"]);
+const PASS_TYPES = new Set<Action["type"]>([
+  "skipCharge",
+  "endMain",
+  "endAttack",
+  "doneDdd",
+  "doneCounter",
+  "noBlock",
+  "noSave",
+  "noSBack",
+  "noLeaveSave",
+  "doneTriggers",
+  "donePicking",
+  "no",
+]);
 
 export function PlayPage() {
   const navigate = useNavigate();

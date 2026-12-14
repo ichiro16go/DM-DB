@@ -5,8 +5,8 @@
  * between `perspective` and opponent through a sigmoid into an estimated win probability [0, 1].
  * Adapts hand valuation based on whether the opponent's public zones show hand-destruction (ハンデス) threats.
  */
-import { breaks, has } from "./abilities.js";
-import { currentPower, isSick } from "./actions.js";
+import { has } from "./abilities.js";
+import { currentPower, effectiveBreaks, effectiveHas, isSick } from "./actions.js";
 import type { SimCard } from "./cards.js";
 import type { Effect } from "./effects/types.js";
 import { activeCard, cardOf, other, type GameState, type PlayerId } from "./state.js";
@@ -96,11 +96,10 @@ function sideFeatures(s: GameState, p: PlayerId) {
   let oppHasUntappedSlayer = false;
   for (const oc of oppPl.battle) {
     if (oc.tapped) continue;
-    const ocard = activeCard(s, oc.iid);
-    if (has(ocard, "blocker")) oppBlockers++;
+    if (effectiveHas(s, oc.iid, "blocker")) oppBlockers++;
     const op = currentPower(s, oc.iid, true);
     if (op > oppMaxUntappedPower) oppMaxUntappedPower = op;
-    if (has(ocard, "slayer")) oppHasUntappedSlayer = true;
+    if (effectiveHas(s, oc.iid, "slayer")) oppHasUntappedSlayer = true;
   }
 
   let battlePower = 0;
@@ -116,16 +115,16 @@ function sideFeatures(s: GameState, p: PlayerId) {
     const pwr = currentPower(s, c.iid, false);
     battlePower += pwr / 1000;
     if (c.exShield !== undefined) exLife += 1;
-    if (!c.tapped && has(card, "blocker")) blockers += 1;
+    if (!c.tapped && effectiveHas(s, c.iid, "blocker")) blockers += 1;
 
     if (c.tapped) {
       if ((oppMaxUntappedPower >= pwr || oppHasUntappedSlayer) && c.exShield === undefined) {
         exposedTapped += 1;
       }
     } else {
-      const canSwing = !isSick(s, c) || has(card, "speedAttacker");
+      const canSwing = !isSick(s, c) || effectiveHas(s, c.iid, "speedAttacker");
       if (canSwing && !has(card, "cannotAttack")) {
-        const b = Math.max(1, breaks(card, Math.max(1, oppShields)));
+        const b = Math.max(1, effectiveBreaks(s, c.iid, Math.max(1, oppShields), pwr));
         readyBreakers += b;
         readyAttackers += 1;
         if (has(card, "unblockable")) unblockableBreakers += b;

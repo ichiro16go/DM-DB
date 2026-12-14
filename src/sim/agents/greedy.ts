@@ -135,7 +135,10 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
               (sum, ab) =>
                 sum +
                 (ab.kind === "triggered" || ab.kind === "spell"
-                  ? (Array.isArray(ab.effect) ? ab.effect : ab.effect.modes.flat()).reduce((t, st) => t + (st.op === "mill" ? st.n : 0), 0)
+                  ? (Array.isArray(ab.effect) ? ab.effect : ab.effect.modes.flat()).reduce(
+                      (t, st) => t + (st.op === "mill" && st.player !== "opponent" ? st.n : 0),
+                      0,
+                    )
                   : 0),
               0,
             );
@@ -209,6 +212,32 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
               cardScore(card(b.iid)) - cardScore(card(a.iid)),
           );
           return ddds[0]!;
+        }
+
+        case "counter": {
+          const counters = legal.filter((a): a is Extract<Action, { type: "useCounter" }> => a.type === "useCounter");
+          if (counters.length === 0 || view.self.deckCount <= 5) return first("doneCounter")!;
+          // Always use 鬼エンド counter when defending; when attacking, use it if we have enough deck left
+          if (!view.myTurn || view.self.deckCount >= 9) return counters[0]!;
+          return first("doneCounter")!;
+        }
+
+        case "sBack": {
+          const sbacks = legal.filter((a): a is Extract<Action, { type: "useSBack" }> => a.type === "useSBack");
+          if (sbacks.length === 0) return first("noSBack")!;
+          const card = (iid: number) => view.hand.find((h) => h.iid === iid)?.card;
+          sbacks.sort((a, b) => (card(b.iid) ? cardScore(card(b.iid)!) : 0) - (card(a.iid) ? cardScore(card(a.iid)!) : 0));
+          return sbacks[0]!;
+        }
+
+        case "leaveSave": {
+          const saves = legal.filter((a): a is Extract<Action, { type: "leaveSave" }> => a.type === "leaveSave");
+          if (saves.length === 0) return first("noLeaveSave")!;
+          const card = (iid: number) => view.self.battle.find((c) => c.iid === iid)!.card;
+          const cheapest = saves.sort((a, b) => cardScore(card(a.sacrifice)) - cardScore(card(b.sacrifice)))[0]!;
+          // Sacrifice the cheapest other creature if it is worth less than a typical 5-cost body (score ~9+) or we're at 0 shields
+          if (cardScore(card(cheapest.sacrifice)) <= 8 || view.self.shieldCount === 0) return cheapest;
+          return first("noLeaveSave")!;
         }
 
         case "block": {

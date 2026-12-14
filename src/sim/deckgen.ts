@@ -65,7 +65,13 @@ export const ABILITY_SCORE: Record<AbilityKind, number | ((a: Ability) => number
   ignoreCannotAttack: 1.0,
   zRush: 1.5,
   lockOppSpells: 2.5,
-  oniTimePower: (a) => (a.kind === "oniTimePower" ? a.plus / 3000 : 0),
+  oniTime: (a) => (a.kind === "oniTime" ? (a.power ? a.power / 3000 : 1.5) : 0),
+  oniEndStatic: 1.5,
+  oniEndCast: 2.5,
+  sBack: 2.0,
+  oppEntersTapped: (a) => (a.kind === "oppEntersTapped" ? (a.battle ? 2.5 : 1.5) : 0),
+  leaveReplaceSacrifice: 1.5,
+  lockShieldTrigger: 1.0,
 };
 
 /**
@@ -94,6 +100,7 @@ export const EFFECT_SCORE: Partial<Record<StepOp, number>> = {
   battle: 1.5,
   power: 0.3,
   cannotAttack: 0.6,
+  costDiscount: 2.5,
 };
 
 /** Operations that hurt their controller when aimed at their own cards (their score counts negative). */

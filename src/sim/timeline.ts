@@ -3,7 +3,7 @@
  * Pure TypeScript (no Node APIs) so the browser UI can replay any record directly.
  */
 import type { Ability } from "./abilities.js";
-import { legalActions, sameAction, type Action } from "./actions.js";
+import { effectiveCreaturePayment, legalActions, sameAction, type Action } from "./actions.js";
 import { spellFaceOf, type SimCard } from "./cards.js";
 import { Game, type Event } from "./engine.js";
 import { createEventFormatter } from "./log.js";
@@ -15,9 +15,12 @@ export const PHASE_LABEL: Record<Phase, string> = {
   main: "メイン",
   attack: "攻撃",
   ddd: "D・D・D選択",
+  counter: "鬼エンド宣言",
   block: "ブロック選択",
   breakShield: "ブレイク選択",
   save: "シールド・セイバー",
+  sBack: "S・バック選択",
+  leaveSave: "身代わり破壊選択",
   trigger: "S・トリガー",
   effect: "効果解決",
   over: "決着",
@@ -75,10 +78,14 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
       return `マナチャージ ${nameOf(s, a.iid)}`;
     case "skipCharge":
       return "マナチャージしない";
-    case "summon":
+    case "summon": {
+      const c = cardOf(s, a.iid);
+      const effCost = effectiveCreaturePayment(s, s.active, c).cost;
+      const costText = effCost !== c.cost ? `コスト${effCost}←${c.cost}` : `コスト${c.cost}`;
       return a.on !== undefined
-        ? `進化召喚 ${nameOf(s, a.iid)}（${nameOf(s, a.on)}の上・コスト${cardOf(s, a.iid).cost}）`
-        : `召喚 ${nameOf(s, a.iid)}（コスト${cardOf(s, a.iid).cost}）`;
+        ? `進化召喚 ${nameOf(s, a.iid)}（${nameOf(s, a.on)}の上・${costText}）`
+        : `召喚 ${nameOf(s, a.iid)}（${costText}）`;
+    }
     case "cast": {
       const c = cardOf(s, a.iid);
       const sf = spellFaceOf(c);
@@ -96,6 +103,10 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
         : `D・D・D ${nameOf(s, a.iid)}`;
     case "doneDdd":
       return "D・D・Dを使わない";
+    case "useCounter":
+      return `鬼エンド詠唱 ${nameOf(s, a.iid)}`;
+    case "doneCounter":
+      return "鬼エンドを使わない";
     case "block":
       return `ブロック ${nameOf(s, a.blocker)}`;
     case "noBlock":
@@ -106,6 +117,14 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
       return `シールド・セイバー ${nameOf(s, a.iid)}`;
     case "noSave":
       return "シールド・セイバーを使わない";
+    case "useSBack":
+      return `S・バック ${nameOf(s, a.iid)}（${nameOf(s, a.discard)} を捨てる）`;
+    case "noSBack":
+      return "S・バックを使わない";
+    case "leaveSave":
+      return `身代わり破壊 ${nameOf(s, a.sacrifice)}`;
+    case "noLeaveSave":
+      return "身代わりを使わない";
     case "useTrigger": {
       const c = cardOf(s, a.iid);
       if (a.as === "spell" && c.spellFace) return `S・トリガー（呪文） 《${c.spellFace.name}》`;
@@ -239,8 +258,20 @@ function shortTag(a: Ability): string | null {
       return "Zラッシュ";
     case "lockOppSpells":
       return a.maxCost !== undefined ? `呪文≦${a.maxCost}封` : "呪文封";
-    case "oniTimePower":
-      return `鬼タイム+${a.plus}`;
+    case "oniTime":
+      return a.power ? `鬼タイム+${a.power}` : a.sasageru ? `鬼タイム(ササゲール${a.sasageru})` : "鬼タイム";
+    case "oniEndStatic":
+      return "鬼エンド";
+    case "oniEndCast":
+      return "鬼エンド詠唱";
+    case "sBack":
+      return `S・バック`;
+    case "oppEntersTapped":
+      return a.battle ? "相手タップイン" : "マナタップイン";
+    case "leaveReplaceSacrifice":
+      return "身代わり";
+    case "lockShieldTrigger":
+      return `${a.civs.join("/")}ST封`;
     case "spell":
       return null;
   }
@@ -309,7 +340,20 @@ function computeDiff(events: Event[]): StepDiff {
   return d;
 }
 
-const MAJOR_ACTIONS = new Set<Action["type"]>(["charge", "skipCharge", "summon", "cast", "attack", "useDdd", "block", "save", "useTrigger"]);
+const MAJOR_ACTIONS = new Set<Action["type"]>([
+  "charge",
+  "skipCharge",
+  "summon",
+  "cast",
+  "attack",
+  "useDdd",
+  "useCounter",
+  "useSBack",
+  "leaveSave",
+  "block",
+  "save",
+  "useTrigger",
+]);
 const MAJOR_EVENTS = new Set<Event["t"]>(["turn", "summon", "cast", "attack", "block", "battle", "break", "trigger", "save", "end"]);
 
 export function buildTimeline(record: GameRecord): ReplayStep[] {

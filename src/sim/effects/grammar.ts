@@ -248,7 +248,7 @@ export function parseSentence(raw: string, ctx: Ctx): Step[] | null {
   }
   if ((m = s.match(/^自分の(墓地|マナゾーン)にある(クリーチャー|呪文|カード)を(\d+)(?:体|枚)(?:選び、)?(?:自分の)?手札に(?:戻す|加える)$/))) {
     const as = newVar(ctx);
-    const type = m[2] === "クリーチャー" ? "creature" : m[2] === "呪文" ? "spell" : undefined;
+    const type: "creature" | "spell" | undefined = m[2] === "クリーチャー" ? "creature" : m[2] === "呪文" ? "spell" : undefined;
     return [
       { op: "select", as, from: { zone: m[1] === "墓地" ? "graveyard" : "mana", owner: "self", ...(type ? { filter: { type } } : {}) }, count: Number(m[3]) },
       { op: "toHand", target: as },
@@ -262,7 +262,7 @@ export function parseSentence(raw: string, ctx: Ctx): Step[] | null {
   ) {
     const as = newVar(ctx);
     const civs = m[1] ? CIVS.filter((c) => m![1]!.includes(c)) : [];
-    const type = m[2] === "クリーチャー" ? "creature" : m[2] === "呪文" ? "spell" : undefined;
+    const type: "creature" | "spell" | undefined = m[2] === "クリーチャー" ? "creature" : m[2] === "呪文" ? "spell" : undefined;
     const upTo = m[5] === "してもよい";
     const filter = { ...(type ? { type } : {}), ...(civs.length > 0 ? { civs } : {}) };
     return [
