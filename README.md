@@ -74,6 +74,19 @@ npm run sim -- --games=200 --learn               # 対戦結果をグラフに�
 - 起点カードからの個人化 PageRank で候補を出し、グラフ上の経路を「理由」として返します。MCP では `graph_synergy` / `graph_profile`
 - 設計は [docs/graph-design.md](docs/graph-design.md)
 
+### デッキの改良ループ
+
+```bash
+npm run evolve -- <軸のカード名…> [--games=100] [--rounds=10] [--opponents=火自然,水闇,光水,火闇,光自然] [--learn]
+npm run evolve -- <カード名> --opponents=data/evolve/a/result.json,data/evolve/b/result.json   # 改良済みデッキを仮想敵に
+```
+
+- 軸のカードからシナジーグラフの候補でデッキを組み、仮想敵と `--games` 戦して、1種類（4枚）を入れ替えた案を同じ対戦で比べ、勝率が `--margin`（2ポイント）より上がった入れ替えだけ残します
+- 外す候補は「使われた対戦での勝率」が低いカード、入れる候補はグラフの候補（コストが近いもの）と、ときどきランダムなカード
+- 同じ対戦で選ぶと結果がよく見えるので、最後に初期と最終のデッキを別の対戦（既定 `max(200, 2×games)` 戦）で測り直します。こちらが本当の伸びです
+- 仮想敵は文明名なら自動生成デッキ、`result.json` なら以前の改良結果の最終デッキ（改良したデッキどうしのリーグ戦）
+- 使えるのはシミュレーターが対応しているカード（約1,100枚）だけです。結果は `data/evolve/<日時>/report.md`
+
 ### サーバーに置く（GCP）
 
 ```bash

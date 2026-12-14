@@ -21,6 +21,7 @@
     "job:meta": "tsx src/jobs/meta-update.ts",
     "sim": "tsx src/sim/cli.ts",
     "sim:coverage": "tsx src/sim/coverage.ts",
+    "evolve": "tsx src/sim/evolve-cli.ts",
     "sim:tune-eval": "tsx src/sim/tune-eval.ts",
     "sim:llm-pilot": "tsx src/sim/llm/pilot.ts",
     "graph": "tsx src/graph/cli.ts",
