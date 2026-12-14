@@ -68,8 +68,8 @@ describe("determinizeState and mcAgent", () => {
     expect(v0 + v1).toBeCloseTo(1, 5);
 
     const synthetic: Sample[] = [
-      { features: [3, 0, 2, 10, 2, 1, 1, 2, 2, 0, 1], label: 1 },
-      { features: [-3, 1, -2, -10, -2, -1, -1, -2, -2, 0, -1], label: 0 },
+      { features: [3, 0, 2, 10, 2, 1, 1, 1, 2, 0, 2, 0, 0, 1], label: 1 },
+      { features: [-3, 1, -2, -10, -2, -1, -1, -1, -2, 1, -2, 1, 0, -1], label: 0 },
     ];
     const fitted = fitEvalWeights(synthetic, { epochs: 80 });
     expect(accuracyOf(synthetic, fitted)).toBe(1);

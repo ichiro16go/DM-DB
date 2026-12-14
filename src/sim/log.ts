@@ -4,9 +4,10 @@
  * can show the board as it was.
  */
 import { abilityLabel, breaks } from "./abilities.js";
+import { spellFaceOf } from "./cards.js";
 import { Game, type Event } from "./engine.js";
 import type { GameRecord } from "./runner.js";
-import { cardOf, other, type GameState, type PlayerId } from "./state.js";
+import { activeCard, cardOf, other, type GameState, type PlayerId } from "./state.js";
 
 export const END_REASON_LABEL = {
   directAttack: "とどめ（ダイレクトアタック）",
@@ -72,12 +73,14 @@ export function createEventFormatter() {
         return [`  マナチャージ ${name(s, e.iid)}${e.tapped ? "（タップして置く）" : ""}`];
       case "summon": {
         const c = cardOf(s, e.iid);
+        const prefix = e.ddd ? "  D・D・D " : "  召喚 ";
+        const evo = e.on !== undefined ? `（${name(s, e.on)} の上に進化）` : "";
         return [
-          `  召喚 ${name(s, e.iid)}${abilitiesLabel(c)}（${civLabel(c.civs)}・コスト${c.cost}・パワー${c.power}）← マナ ${manaLabel(s, e.mana)} をタップ`,
+          `${prefix}${name(s, e.iid)}${evo}${abilitiesLabel(c)}（${civLabel(c.civs)}・コスト${c.cost}・パワー${c.power}）← マナ ${manaLabel(s, e.mana)} をタップ`,
         ];
       }
       case "attack": {
-        const n = e.target === "player" ? breaks(cardOf(s, e.attacker), s.players[other(e.player)].shields.length) : 1;
+        const n = e.target === "player" ? breaks(activeCard(s, e.attacker), s.players[other(e.player)].shields.length) : 1;
         return [`  攻撃 ${name(s, e.attacker)}${n > 1 ? `（${n}枚ブレイク）` : ""} → ${e.target === "player" ? "プレイヤー" : name(s, e.target)}`];
       }
       case "block":
@@ -88,12 +91,18 @@ export function createEventFormatter() {
         const slain = e.slain.length ? `、スレイヤーで ${e.slain.map((iid) => name(s, iid)).join("と")} を破壊` : "";
         return [`    バトル ${e.attackerPower} 対 ${e.defenderPower}：${d} を破壊${slain}`];
       }
-      case "cast":
+      case "cast": {
+        const c = cardOf(s, e.iid);
+        const sf = spellFaceOf(c);
+        const spellName = sf ? `《${sf.name}》` : name(s, e.iid);
+        const spellCivs = civLabel(sf ? sf.civs : c.civs);
+        const spellCost = sf ? sf.cost : c.cost;
         return [
           e.free
-            ? `    ${who(e.player)} が ${name(s, e.iid)} を唱える（S・トリガー、コストなし）`
-            : `  呪文 ${name(s, e.iid)}（${civLabel(cardOf(s, e.iid).civs)}・コスト${cardOf(s, e.iid).cost}）を唱える ← マナ ${manaLabel(s, e.mana)} をタップ`,
+            ? `    ${who(e.player)} が ${spellName} を唱える（S・トリガー、コストなし）`
+            : `  呪文 ${spellName}（${spellCivs}・コスト${spellCost}）を唱える ← マナ ${manaLabel(s, e.mana)} をタップ`,
         ];
+      }
       case "ability":
         if (e.spell) return []; // the cast line says it
         return [`    ${name(s, e.source)} の能力${e.skipped ? "を使わない" : ""}（${who(e.player)}）`];
@@ -106,14 +115,32 @@ export function createEventFormatter() {
         return []; // the move line says it
       case "modifier":
         return [
-          `      ${name(s, e.iid)} ${e.kind === "power" ? `パワー${(e.plus ?? 0) >= 0 ? "+" : ""}${e.plus}` : e.kind === "cannotAttack" ? "は攻撃できない" : "はブロックできない"}`,
+          `      ${name(s, e.iid)} ${
+            e.kind === "power"
+              ? `パワー${(e.plus ?? 0) >= 0 ? "+" : ""}${e.plus}`
+              : e.kind === "speedAttacker"
+                ? "は「スピードアタッカー」を得る"
+                : e.kind === "skipUntap"
+                  ? "はアンタップしない"
+                  : e.kind === "cannotAttack"
+                    ? "は攻撃できない"
+                    : "はブロックできない"
+          }`,
         ];
+      case "hyper":
+        return [`      Zラッシュ：${name(s, e.iid)} がハイパーモード解放`];
+      case "lock":
+        return [`      ${who(e.player)} は呪文を唱えられない`];
       case "trigger":
         if (e.kind === "gStrike") return [`    G・ストライク ${name(s, e.iid)}（${who(e.player)}）`];
         if (cardOf(s, e.iid).type === "spell") return [`    S・トリガー ${name(s, e.iid)}（${who(e.player)}）`];
         return [`    S・トリガー ${name(s, e.iid)} を召喚（${who(e.player)}）`];
       case "exLife":
+        if (!e.added) battleDestroyed.delete(e.iid);
         return [e.added ? `      EXライフ：山札の上から1枚をシールドに` : `      EXライフ：${name(s, e.iid)} のかわりにシールドを墓地へ`];
+      case "gNeoSave":
+        battleDestroyed.delete(e.iid);
+        return [`      G-NEO進化：${name(s, e.iid)} のかわりに下のカード ${e.under.map((u) => name(s, u)).join("・")} ${MOVE_TO[e.to]}`];
       case "save":
         return [`    シールド・セイバー ${name(s, e.iid)} を破壊してシールドを守る（${who(e.player)}）`];
       case "break":

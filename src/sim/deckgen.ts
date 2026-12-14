@@ -56,6 +56,16 @@ export const ABILITY_SCORE: Record<AbilityKind, number | ((a: Ability) => number
   shieldSaver: 0.5,
   superBonus: (a) => (a.kind === "superBonus" ? effectScore(a.effect) * 0.3 : 0),
   triggered: (a) => (a.kind === "triggered" ? effectScore(a.effect) * (a.when === "enter" ? 1 : a.when === "attack" ? 0.8 : 0.6) : 0),
+  enterReplace: 2.2,
+  conditionalSa: 0.8,
+  noOppShieldAdd: 0.8,
+  hyperSoulX: 0.5,
+  neoEvo: (a) => (a.kind === "neoEvo" ? (a.gNeo ? 2.0 : 1.0) : 0),
+  ddd: 2.0,
+  ignoreCannotAttack: 1.0,
+  zRush: 1.5,
+  lockOppSpells: 2.5,
+  oniTimePower: (a) => (a.kind === "oniTimePower" ? a.plus / 3000 : 0),
 };
 
 /**
@@ -68,6 +78,11 @@ export const EFFECT_SCORE: Partial<Record<StepOp, number>> = {
   toMana: 1.2,
   toGraveyard: 2.2,
   toDeckBottom: 2.2,
+  toBattle: 3.0,
+  lookTop: 3.0,
+  speedAttacker: 1.5,
+  skipUntap: 1.2,
+  lockSpells: 2.5,
   toShield: 1.2,
   tap: 0.6,
   untap: 0.3,

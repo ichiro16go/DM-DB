@@ -258,6 +258,23 @@ describe("keyword abilities in the engine", () => {
     g.step({ type: "charge", iid: g.state.players[0].hand[0]! });
     expect(g.state.players[0].mana[0]!.tapped).toBe(true);
   });
+
+  it("スレイヤー still destroys a weaker EXライフ creature after EXライフ absorbs the battle loss", () => {
+    const { g, s, m, t } = scene(
+      [{ c: card(8000, [{ kind: "slayer" }]) }],
+      [{ c: card(6000, [{ kind: "exLife" }]), tapped: true }],
+    );
+    // Attach an EX-Life shield to the defender
+    const exShield = s.players[1].shields[0]!;
+    s.players[1].battle[0]!.exShield = exShield;
+
+    g.step({ type: "attack", attacker: m[0]!, target: t[0]! });
+    // Battle loss removes the EX-Life shield, then スレイヤー destroys the creature itself.
+    expect(s.players[1].shields).not.toContain(exShield);
+    expect(s.players[1].graveyard).toContain(exShield);
+    expect(s.players[1].battle.map((c) => c.iid)).not.toContain(t[0]);
+    expect(s.players[1].graveyard).toContain(t[0]);
+  });
 });
 
 describe("agents and games with abilities", () => {
@@ -370,7 +387,8 @@ function crossCheck(db: Database) {
         continue;
       }
       checked++;
-      const mine = new Set(sim.abilities.flatMap((a) => (KW[a.kind] ? [KW[a.kind]!(a)!] : [])));
+      const allAbilities = [...sim.abilities, ...(sim.spellFace?.abilities ?? []), ...(sim.hyperFace?.abilities ?? [])];
+      const mine = new Set(allAbilities.flatMap((a) => (KW[a.kind] ? [KW[a.kind]!(a)!] : [])));
       const rows = dbKw.all(c.id) as { keyword: string; value: number | null }[];
       const theirs = new Set(rows.map((k) => (k.keyword === "スーパー・S・トリガー" ? "S・トリガー" : k.keyword)).filter((k) => SUPPORTED.has(k)));
       const pa = sim.abilities.find((a) => a.kind === "powerAttacker");

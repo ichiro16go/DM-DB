@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { currentPower, isProtected, isSick } from "../../../src/sim/actions";
-import { cardOf, type Creature, type GameState, type ManaSlot, type PlayerId } from "../../../src/sim/state";
+import { activeCard, cardOf, isHyper, type Creature, type GameState, type ManaSlot, type PlayerId } from "../../../src/sim/state";
 import { formatPrompt, PHASE_LABEL, shortAbilityTags, type ReplayStep, type StepDiff } from "../../../src/sim/timeline";
 import { CivBar } from "./Card";
 
@@ -37,13 +37,16 @@ function BattleCard({
   diff: StepDiff;
   onSelect: (cardId: string) => void;
 }) {
-  const card = cardOf(state, creature.iid);
+  const card = activeCard(state, creature.iid);
+  const hyper = isHyper(state, creature);
   const powerNow = currentPower(state, creature.iid, diff.attacker === creature.iid);
   const powerDelta = powerNow - card.power;
   const sick = isSick(state, creature);
   const jd = isProtected(state, creature);
   const cannotAttack = state.modifiers.some((m) => m.iid === creature.iid && m.kind === "cannotAttack");
   const cannotBlock = state.modifiers.some((m) => m.iid === creature.iid && m.kind === "cannotBlock");
+  const grantedSa = state.modifiers.some((m) => m.iid === creature.iid && m.kind === "speedAttacker");
+  const skipUntap = state.modifiers.some((m) => m.iid === creature.iid && m.kind === "skipUntap");
   const tags = shortAbilityTags(card);
   const hl = diffClass(creature.iid, diff);
 
@@ -72,8 +75,16 @@ function BattleCard({
         {sick && <span className="sim-pill pill-sick">酔い</span>}
         {jd && <span className="sim-pill pill-jd">JD</span>}
         {creature.exShield !== undefined && <span className="sim-pill pill-ex">EX盾</span>}
+        {creature.under && creature.under.length > 0 && (
+          <span className="sim-pill pill-ex" title={`下: ${creature.under.map((u) => cardOf(state, u).name).join(" / ")}`}>
+            進化({creature.under.length})
+          </span>
+        )}
         {cannotAttack && <span className="sim-pill pill-mod">攻撃不可</span>}
         {cannotBlock && <span className="sim-pill pill-mod">ブロック不可</span>}
+        {grantedSa && <span className="sim-pill pill-jd">SA付与</span>}
+        {skipUntap && <span className="sim-pill pill-mod">フリーズ</span>}
+        {hyper && <span className="sim-pill pill-st">ハイパー</span>}
         {tags.slice(0, 3).map((t) => (
           <span key={t} className="sim-pill">
             {t}
@@ -113,8 +124,10 @@ function HandCard({
     >
       <CivBar civs={card.civs} />
       <div className="sim-card-top">
-        <span className="sim-cost">{card.cost}</span>
-        <span className="sim-type">{card.type === "spell" ? "呪文" : card.power.toLocaleString()}</span>
+        <span className="sim-cost">{card.spellFace ? `${card.cost}/${card.spellFace.cost}` : card.cost}</span>
+        <span className="sim-type">
+          {card.type === "spell" ? "呪文" : card.spellFace ? `ツ / ${card.power.toLocaleString()}` : card.power.toLocaleString()}
+        </span>
       </div>
       <div className="sim-card-name">{card.name}</div>
       {tags.length > 0 && (
@@ -183,7 +196,9 @@ function ShieldChip({
       </div>
     );
   }
-  const hasTrigger = card.abilities.some((a) => a.kind === "shieldTrigger" || a.kind === "gStrike");
+  const hasTrigger =
+    card.abilities.some((a) => a.kind === "shieldTrigger" || a.kind === "gStrike") ||
+    (card.spellFace?.abilities.some((a) => a.kind === "shieldTrigger" || a.kind === "gStrike") ?? false);
   return (
     <button
       type="button"
@@ -259,11 +274,13 @@ export function SimBoard({ step, agents, perspective, onSelectCard }: Props) {
   const bottomPlayer: PlayerId = perspective === 1 ? 1 : 0;
   const topPlayer: PlayerId = bottomPlayer === 0 ? 1 : 0;
 
-  const isRevealed = (p: PlayerId) => perspective === "spectator" || perspective === p;
+  const isHandRevealed = (p: PlayerId) => perspective === "spectator" || perspective === p;
+  const isSecretRevealed = perspective === "spectator";
 
   const renderSide = (p: PlayerId, position: "top" | "bottom") => {
     const ps = state.players[p];
-    const reveal = isRevealed(p);
+    const handReveal = isHandRevealed(p);
+    const secretReveal = isSecretRevealed;
     const untappedMana = ps.mana.filter((m) => !m.tapped).length;
     const exShields = new Set(ps.battle.map((c) => c.exShield).filter((x): x is number => x !== undefined));
     const isActive = state.active === p;
@@ -290,8 +307,8 @@ export function SimBoard({ step, agents, perspective, onSelectCard }: Props) {
             type="button"
             className="sim-count-btn"
             onClick={() => setInspect({ title: `${who(p)} の山札（上から順）`, iids: ps.deck })}
-            disabled={!reveal}
-            title={reveal ? "山札の中身を見る" : "相手視点では非公開"}
+            disabled={!secretReveal}
+            title={secretReveal ? "山札の中身を見る" : "対戦モードでは非公開"}
           >
             山札 {ps.deck.length}
           </button>
@@ -313,7 +330,7 @@ export function SimBoard({ step, agents, perspective, onSelectCard }: Props) {
           {ps.hand.length === 0 ? (
             <span className="muted small">なし</span>
           ) : (
-            ps.hand.map((iid) => <HandCard key={iid} state={state} iid={iid} hidden={!reveal} diff={diff} onSelect={onSelectCard} />)
+            ps.hand.map((iid) => <HandCard key={iid} state={state} iid={iid} hidden={!handReveal} diff={diff} onSelect={onSelectCard} />)
           )}
         </div>
       </div>
@@ -348,7 +365,7 @@ export function SimBoard({ step, agents, perspective, onSelectCard }: Props) {
                 iid={iid}
                 index={idx}
                 isExLife={exShields.has(iid)}
-                reveal={reveal}
+                reveal={secretReveal}
                 diff={diff}
                 onSelect={onSelectCard}
               />
@@ -437,6 +454,24 @@ export function SimBoard({ step, agents, perspective, onSelectCard }: Props) {
               実行中: 《{cardOf(state, state.exec.ability.source).name}》
             </span>
           )}
+          {state.playerLocks.map((l, idx) => (
+            <span key={idx} className="sim-status-chip chip-attack">
+              {who(l.player)} 呪文ロック中
+            </span>
+          ))}
+          {([0, 1] as PlayerId[]).map((p) => {
+            const locks = state.players[p === 0 ? 1 : 0].battle.flatMap((c) =>
+              activeCard(state, c.iid).abilities.filter((a) => a.kind === "lockOppSpells"),
+            );
+            if (locks.length === 0) return null;
+            const hasAll = locks.some((a) => a.kind === "lockOppSpells" && a.maxCost === undefined);
+            const maxC = Math.max(...locks.map((a) => (a.kind === "lockOppSpells" ? (a.maxCost ?? 99) : 0)));
+            return (
+              <span key={`cl-${p}`} className="sim-status-chip chip-attack">
+                {who(p)} {hasAll ? "呪文不可" : `コスト${maxC}以下呪文不可`}
+              </span>
+            );
+          })}
         </div>
         {promptText && <div className="sim-center-prompt">選択待ち: {promptText}</div>}
       </div>

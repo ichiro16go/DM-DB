@@ -3,6 +3,7 @@
  * Battle-zone creatures protected by ジャストダイバー cannot be chosen by the opponent of their owner.
  */
 import { currentPower, isProtected } from "../actions.js";
+import { spellFaceOf } from "../cards.js";
 import { other, type GameState, type PlayerId } from "../state.js";
 import type { Selector, Zone } from "./types.js";
 
@@ -24,31 +25,73 @@ export function zoneCards(s: GameState, p: PlayerId, zone: Zone): number[] {
   }
 }
 
-export function candidates(s: GameState, sel: Selector, controller: PlayerId, chooser: PlayerId, source: number): number[] {
+function cardCosts(s: GameState, iid: number): number[] {
+  const c = s.instances[iid]!.card;
+  const sf = spellFaceOf(c);
+  return sf && c.type === "creature" ? [c.cost, sf.cost] : [c.cost];
+}
+
+export function matchesFilter(
+  s: GameState,
+  iid: number,
+  owner: PlayerId,
+  zone: Zone,
+  f: NonNullable<Selector["filter"]>,
+  chooser: PlayerId,
+  source: number,
+  vars?: Record<string, number[]>,
+): boolean {
+  const card = s.instances[iid]!.card;
+  if (f.notSelf && iid === source) return false;
+  if (f.type && card.type !== f.type) return false;
+  if (f.maxCost !== undefined && card.cost > f.maxCost) return false;
+  if (f.minCost !== undefined && card.cost < f.minCost) return false;
+  if (f.civs && !card.civs.some((c) => f.civs!.includes(c))) return false;
+  if (f.sameCostAs !== undefined) {
+    const refIids = vars?.[f.sameCostAs] ?? [];
+    if (refIids.length === 0) return false;
+    const allowedCosts = new Set(refIids.flatMap((r) => cardCosts(s, r)));
+    if (!cardCosts(s, iid).some((cost) => allowedCosts.has(cost))) return false;
+  }
+  if (f.costOverOwnerMana && card.cost <= s.players[owner].mana.length) return false;
+  if (f.costUnderOwnerMana && card.cost >= s.players[owner].mana.length) return false;
+  if (zone === "battle") {
+    const c = s.players[owner].battle.find((x) => x.iid === iid)!;
+    if (f.tapped !== undefined && c.tapped !== f.tapped) return false;
+    const power = currentPower(s, iid, false);
+    if (f.maxPower !== undefined && power > f.maxPower) return false;
+    if (f.minPower !== undefined && power < f.minPower) return false;
+    if (owner !== chooser && isProtected(s, c)) return false; // 相手に選ばれない
+  } else {
+    if (f.maxPower !== undefined && card.power > f.maxPower) return false;
+    if (f.minPower !== undefined && card.power < f.minPower) return false;
+  }
+  return true;
+}
+
+export function candidates(
+  s: GameState,
+  sel: Selector,
+  controller: PlayerId,
+  chooser: PlayerId,
+  source: number,
+  vars?: Record<string, number[]>,
+): number[] {
   const owners: PlayerId[] = sel.owner === "self" ? [controller] : sel.owner === "opponent" ? [other(controller)] : [controller, other(controller)];
   const f = sel.filter ?? {};
   const out: number[] = [];
   for (const p of owners) {
     for (const iid of zoneCards(s, p, sel.zone)) {
-      const card = s.instances[iid]!.card;
-      if (f.notSelf && iid === source) continue;
-      if (f.type && card.type !== f.type) continue;
-      if (f.maxCost !== undefined && card.cost > f.maxCost) continue;
-      if (f.minCost !== undefined && card.cost < f.minCost) continue;
-      if (f.civs && !card.civs.some((c) => f.civs!.includes(c))) continue;
-      if (sel.zone === "battle") {
-        const c = s.players[p].battle.find((x) => x.iid === iid)!;
-        if (f.tapped !== undefined && c.tapped !== f.tapped) continue;
-        const power = currentPower(s, iid, false);
-        if (f.maxPower !== undefined && power > f.maxPower) continue;
-        if (f.minPower !== undefined && power < f.minPower) continue;
-        if (p !== chooser && isProtected(s, c)) continue; // 相手に選ばれない
-      } else {
-        if (f.maxPower !== undefined && card.power > f.maxPower) continue;
-        if (f.minPower !== undefined && card.power < f.minPower) continue;
-      }
-      out.push(iid);
+      if (matchesFilter(s, iid, p, sel.zone, f, chooser, source, vars)) out.push(iid);
     }
+  }
+  if (f.lowestPower && sel.zone === "battle" && out.length > 0) {
+    let minP = Infinity;
+    for (const iid of out) {
+      const p = currentPower(s, iid, false);
+      if (p < minP) minP = p;
+    }
+    return out.filter((iid) => currentPower(s, iid, false) === minP);
   }
   return out;
 }

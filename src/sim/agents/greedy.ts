@@ -5,7 +5,7 @@
  */
 import { battlePower, breaks, has } from "../abilities.js";
 import type { Action } from "../actions.js";
-import type { SimCard } from "../cards.js";
+import { spellFaceOf, type SimCard } from "../cards.js";
 import { cardScore, effectScore } from "../deckgen.js";
 import type { Effect } from "../effects/types.js";
 import type { PlayerView, SeenCard, SeenCreature } from "../view.js";
@@ -51,7 +51,8 @@ export const DEFAULT_GREEDY: GreedyParams = {
 };
 
 const spellEffect = (c: SimCard): Effect | null => {
-  const a = c.abilities.find((x) => x.kind === "spell");
+  const sf = spellFaceOf(c);
+  const a = sf?.abilities.find((x) => x.kind === "spell");
   return a && a.kind === "spell" ? a.effect : null;
 };
 
@@ -97,8 +98,22 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
       switch (view.phase) {
         case "charge": {
           const charges = legal.filter((a): a is Extract<Action, { type: "charge" }> => a.type === "charge");
-          const want = view.self.mana.length < p.chargeUntil || view.hand.length >= p.chargeIfHandAtLeast;
-          if (!want || charges.length === 0) return first("skipCharge")!;
+          if (charges.length === 0) return first("skipCharge")!;
+          const manaLen = view.self.mana.length;
+          // If we only have 1 card in hand and can already cast/summon it this turn, don't charge it away.
+          if (view.hand.length === 1) {
+            const c = view.hand[0]!.card;
+            const minPlayCost = Math.min(c.cost, spellFaceOf(c)?.cost ?? Infinity);
+            if (minPlayCost <= manaLen) return first("skipCharge")!;
+          }
+          // Detect discard pressure from opponent's public zones (Darkness / discard cards).
+          const oppDark =
+            view.opponent.mana.filter((m) => m.card.civs.includes("闇")).length +
+            view.opponent.battle.filter((c) => c.card.civs.includes("闇")).length +
+            view.opponent.graveyard.filter((c) => c.card.civs.includes("闇")).length;
+          const targetMana = oppDark >= 2 ? p.chargeUntil + 1 : p.chargeUntil;
+          const want = manaLen < targetMana || view.hand.length >= p.chargeIfHandAtLeast;
+          if (!want) return first("skipCharge")!;
           const cands = view.hand.filter((h) => charges.some((c) => c.iid === h.iid));
           return { type: "charge", iid: chooseCharge(view, cands).iid };
         }
@@ -128,8 +143,13 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
             .filter((a): a is Extract<Action, { type: "summon" }> => a.type === "summon")
             .filter((a) => selfMill(card(a.iid)) * p.millSafety < view.self.deckCount);
           if (summons.length === 0) return first("endMain")!;
-          // the most expensive castable creature (uses the mana best), then the best score
-          return summons.sort((a, b) => card(b.iid).cost - card(a.iid).cost || cardScore(card(b.iid)) - cardScore(card(a.iid)))[0]!;
+          // the most expensive castable creature (prefer evolving for NEO/G-NEO to skip sickness & gain G-NEO armor)
+          return summons.sort(
+            (a, b) =>
+              card(b.iid).cost - card(a.iid).cost ||
+              cardScore(card(b.iid)) - cardScore(card(a.iid)) ||
+              Number(b.on !== undefined) - Number(a.on !== undefined),
+          )[0]!;
         }
 
         case "attack": {
@@ -163,14 +183,32 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
           if (trade) return trade;
 
           // 4. break shields: with attackers that survive any block and any counter-attack,
-          //    or with anything when the opponent is low on shields. Breakers first.
-          const racing = view.opponent.shieldCount <= p.aggressiveAtShields;
+          //    when we have lethal on board this turn, or when opponent is low on shields.
+          const oppBlockers = view.opponent.battle.filter((b) => !b.tapped && has(b.card, "blocker")).length;
+          const totalFaceBreaks = face.reduce((sum, a) => sum + Math.max(1, breaks(mine(a.attacker), Math.max(1, view.opponent.shieldCount))), 0);
+          const hasLethal = totalFaceBreaks - oppBlockers >= view.opponent.shieldCount + 1 && face.length >= oppBlockers + 1;
+          const racing = hasLethal || view.opponent.shieldCount <= p.aggressiveAtShields;
           const safeFromCounter = (c: SimCard) => view.opponent.battle.every((t) => has(t.card, "cannotAttack") || atk(t.card) <= def(c));
           const goodFace = face
             .filter((a) => racing || (survivesBlocks(view, mine(a.attacker), "player") && safeFromCounter(mine(a.attacker))))
             .sort((a, b) => breaks(mine(b.attacker), 5) - breaks(mine(a.attacker), 5) || atk(mine(b.attacker)) - atk(mine(a.attacker)));
           if (goodFace.length > 0) return goodFace[0]!;
           return orAttack();
+        }
+
+        case "ddd": {
+          const ddds = legal.filter((a): a is Extract<Action, { type: "useDdd" }> => a.type === "useDdd");
+          if (ddds.length === 0) return first("doneDdd")!;
+          const card = (iid: number) => view.hand.find((h) => h.iid === iid)!.card;
+          const attackingIid = view.attack?.attacker.iid;
+          // Prefer evolving onto the attacking creature (or any evolution base), then highest score
+          ddds.sort(
+            (a, b) =>
+              Number(b.on === attackingIid) - Number(a.on === attackingIid) ||
+              Number(b.on !== undefined) - Number(a.on !== undefined) ||
+              cardScore(card(b.iid)) - cardScore(card(a.iid)),
+          );
+          return ddds[0]!;
         }
 
         case "block": {
@@ -233,16 +271,20 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
             }
             case "pick": {
               const picks = legal.filter((x): x is Extract<Action, { type: "pick" }> => x.type === "pick");
+              const isBeneficialOwn = (zone: string) =>
+                zone === "deck" || zone === "graveyard" || zone === "mana" || (zone === "hand" && !pr.as.startsWith("__discard"));
               const value = (iid: number) => {
                 const c = pr.candidates.find((x) => x.iid === iid)!;
                 const v = c.card ? cardScore(c.card) : 0;
-                return c.owner === view.me ? -v : v; // take the opponent's best, give up my worst
+                if (c.owner === view.me) return isBeneficialOwn(c.zone) ? v : -v;
+                return v; // take/strip the opponent's best card
               };
               const best = picks.sort((x, y) => value(y.iid) - value(x.iid))[0];
               const done = first("donePicking");
               if (!best) return done!;
-              // beyond the minimum, only keep picking the opponent's things
-              if (done && pr.picked.length >= pr.min && pr.candidates.find((c) => c.iid === best.iid)!.owner === view.me) return done;
+              const bestCand = pr.candidates.find((c) => c.iid === best.iid)!;
+              // beyond the minimum, stop only if picking would hurt our own board/hand
+              if (done && pr.picked.length >= pr.min && bestCand.owner === view.me && !isBeneficialOwn(bestCand.zone)) return done;
               return best;
             }
           }

@@ -4,7 +4,7 @@
  */
 import type { Ability } from "./abilities.js";
 import { legalActions, sameAction, type Action } from "./actions.js";
-import type { SimCard } from "./cards.js";
+import { spellFaceOf, type SimCard } from "./cards.js";
 import { Game, type Event } from "./engine.js";
 import { createEventFormatter } from "./log.js";
 import type { GameRecord } from "./runner.js";
@@ -14,6 +14,7 @@ export const PHASE_LABEL: Record<Phase, string> = {
   charge: "マナチャージ",
   main: "メイン",
   attack: "攻撃",
+  ddd: "D・D・D選択",
   block: "ブロック選択",
   breakShield: "ブレイク選択",
   save: "シールド・セイバー",
@@ -68,22 +69,33 @@ export interface ReplayStep {
 const nameOf = (s: GameState, iid: number) => `《${cardOf(s, iid).name}》`;
 
 /** Human-readable Japanese label for any player Action in the context of `s` (before the action runs). */
-export function formatAction(s: GameState, a: Action): string {
+export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: PlayerId }): string {
   switch (a.type) {
     case "charge":
       return `マナチャージ ${nameOf(s, a.iid)}`;
     case "skipCharge":
       return "マナチャージしない";
     case "summon":
-      return `召喚 ${nameOf(s, a.iid)}（コスト${cardOf(s, a.iid).cost}）`;
-    case "cast":
-      return `呪文 ${nameOf(s, a.iid)}（コスト${cardOf(s, a.iid).cost}）`;
+      return a.on !== undefined
+        ? `進化召喚 ${nameOf(s, a.iid)}（${nameOf(s, a.on)}の上・コスト${cardOf(s, a.iid).cost}）`
+        : `召喚 ${nameOf(s, a.iid)}（コスト${cardOf(s, a.iid).cost}）`;
+    case "cast": {
+      const c = cardOf(s, a.iid);
+      const sf = spellFaceOf(c);
+      return `呪文 《${sf ? sf.name : c.name}》（コスト${sf ? sf.cost : c.cost}）`;
+    }
     case "endMain":
       return "メインフェイズ終了";
     case "attack":
       return `攻撃 ${nameOf(s, a.attacker)} → ${a.target === "player" ? "プレイヤー" : nameOf(s, a.target)}`;
     case "endAttack":
       return "攻撃終了（ターンエンド）";
+    case "useDdd":
+      return a.on !== undefined
+        ? `D・D・D 進化 ${nameOf(s, a.iid)}（${nameOf(s, a.on)}の上）`
+        : `D・D・D ${nameOf(s, a.iid)}`;
+    case "doneDdd":
+      return "D・D・Dを使わない";
     case "block":
       return `ブロック ${nameOf(s, a.blocker)}`;
     case "noBlock":
@@ -94,8 +106,12 @@ export function formatAction(s: GameState, a: Action): string {
       return `シールド・セイバー ${nameOf(s, a.iid)}`;
     case "noSave":
       return "シールド・セイバーを使わない";
-    case "useTrigger":
+    case "useTrigger": {
+      const c = cardOf(s, a.iid);
+      if (a.as === "spell" && c.spellFace) return `S・トリガー（呪文） 《${c.spellFace.name}》`;
+      if (a.as === "creature" && c.spellFace) return `S・トリガー（召喚） ${nameOf(s, a.iid)}`;
       return `S・トリガーを使う ${nameOf(s, a.iid)}`;
+    }
     case "doneTriggers":
       return "S・トリガー終了";
     case "resolve": {
@@ -108,8 +124,21 @@ export function formatAction(s: GameState, a: Action): string {
       return "いいえ（使わない）";
     case "mode":
       return `モード ${a.index + 1} を選択`;
-    case "pick":
+    case "pick": {
+      if (opts?.hideHiddenFor !== undefined && s.prompt?.type === "pick" && !s.prompt.reveal) {
+        const viewer = opts.hideHiddenFor;
+        const owner = s.instances[a.iid]!.owner;
+        const pl = s.players[owner];
+        const sIdx = pl.shields.indexOf(a.iid);
+        if (sIdx >= 0) {
+          const isEx = pl.battle.some((c) => c.exShield === a.iid);
+          return `${owner === viewer ? "自分の" : "相手の"}シールド #${sIdx + 1}${isEx ? "（EXライフ）" : ""} を選択`;
+        }
+        if (pl.deck.includes(a.iid)) return "山札のカードを選択";
+        if (owner !== viewer && pl.hand.includes(a.iid)) return "相手の手札から選択";
+      }
       return `対象を選択 ${nameOf(s, a.iid)}`;
+    }
     case "donePicking":
       return "対象選択を終了";
   }
@@ -192,6 +221,26 @@ function shortTag(a: Ability): string | null {
       return "誘発";
     case "superBonus":
       return "SST";
+    case "enterReplace":
+      return "メタ置換";
+    case "conditionalSa":
+      return "条件SA";
+    case "noOppShieldAdd":
+      return "盾追加不可";
+    case "hyperSoulX":
+      return "超魂X";
+    case "neoEvo":
+      return a.gNeo ? "G-NEO" : "NEO";
+    case "ddd":
+      return `DDD${a.cost}`;
+    case "ignoreCannotAttack":
+      return "攻撃不可無視";
+    case "zRush":
+      return "Zラッシュ";
+    case "lockOppSpells":
+      return a.maxCost !== undefined ? `呪文≦${a.maxCost}封` : "呪文封";
+    case "oniTimePower":
+      return `鬼タイム+${a.plus}`;
     case "spell":
       return null;
   }
@@ -199,7 +248,10 @@ function shortTag(a: Ability): string | null {
 
 function actionMatches(legal: Action, chosen: Action): boolean {
   if (sameAction(legal, chosen)) return true;
-  if (legal.type === chosen.type && (legal.type === "summon" || legal.type === "cast" || legal.type === "charge")) {
+  if (legal.type === chosen.type && (legal.type === "summon" || legal.type === "useDdd")) {
+    return "iid" in chosen && legal.iid === chosen.iid && legal.on === (chosen as typeof legal).on;
+  }
+  if (legal.type === chosen.type && (legal.type === "cast" || legal.type === "charge")) {
     return "iid" in chosen && legal.iid === chosen.iid;
   }
   return false;
@@ -257,7 +309,7 @@ function computeDiff(events: Event[]): StepDiff {
   return d;
 }
 
-const MAJOR_ACTIONS = new Set<Action["type"]>(["charge", "skipCharge", "summon", "cast", "attack", "block", "save", "useTrigger"]);
+const MAJOR_ACTIONS = new Set<Action["type"]>(["charge", "skipCharge", "summon", "cast", "attack", "useDdd", "block", "save", "useTrigger"]);
 const MAJOR_EVENTS = new Set<Event["t"]>(["turn", "summon", "cast", "attack", "block", "battle", "break", "trigger", "save", "end"]);
 
 export function buildTimeline(record: GameRecord): ReplayStep[] {
