@@ -215,7 +215,8 @@ async function main() {
     writeFileSync(join(out, "plan.json"), JSON.stringify(plan, null, 1));
   }
 
-  const client = new Anthropic();
+  // the official endpoint (ANTHROPIC_BASE_URL may point elsewhere in a Claude Code session)
+  const client = new Anthropic({ baseURL: arg("base-url") ?? "https://api.anthropic.com" });
   const byId = new Map(plan.cards.map((c) => [c.id, c]));
   const meta = { model: plan.model, prompt: plan.promptVersion };
   const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
