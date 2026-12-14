@@ -24,6 +24,7 @@
     "evolve": "tsx src/sim/evolve-cli.ts",
     "sim:tune-eval": "tsx src/sim/tune-eval.ts",
     "sim:llm-pilot": "tsx src/sim/llm/pilot.ts",
+    "sim:convert": "tsx src/sim/llm/convert.ts",
     "graph": "tsx src/graph/cli.ts",
     "graph:build": "tsx src/graph/cli.ts build"
   },

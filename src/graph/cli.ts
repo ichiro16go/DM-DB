@@ -7,13 +7,15 @@
  *   npm run graph -- stats
  *
  * suggest: cards that go with the given cards, with the reasons (paths in the graph).
- *   --sim  only cards the simulator can play (for automatic deck building)
+ *   --sim  only cards the simulator can play (for automatic deck building);
+ *          with --effects=verified|partial, also the cards Claude converted (src/sim/llm/store.ts)
  * profile: what the graph knows about one card (references, themes, co-occurrence, learned edges).
  */
 import { join } from "node:path";
 import { argv } from "node:process";
 import { DEFAULT_DB_PATH, ROOT } from "../lib/raw.js";
 import { openDb, SearchEngine } from "../search/engine.js";
+import { convertedEffects, effectsArg } from "../sim/llm/store.js";
 import { loadSimPool } from "../sim/pool.js";
 import { buildGraph, readDecklists } from "./build.js";
 import { DEFAULT_GRAPH_PATH } from "./paths.js";
@@ -21,7 +23,7 @@ import { renderCardLine, SynergyGraph } from "./query.js";
 import Database from "better-sqlite3";
 
 // Options that take a value accept both "--limit=20" and "--limit 20".
-const VALUED = new Set(["graph", "out", "db", "decklists", "min-games", "limit", "format", "civs"]);
+const VALUED = new Set(["graph", "out", "db", "decklists", "min-games", "limit", "format", "civs", "effects"]);
 const args = argv.slice(2);
 const arg = (n: string): string | undefined => {
   const i = args.findIndex((a) => a === `--${n}` || a.startsWith(`--${n}=`));
@@ -95,7 +97,7 @@ async function main() {
     let only: Set<number> | undefined;
     if (flag("sim")) {
       const engine = new SearchEngine(openDb(arg("db") ?? DEFAULT_DB_PATH));
-      only = new Set(loadSimPool(engine, format).map((c) => Number(c.id)));
+      only = new Set(loadSimPool(engine, format, convertedEffects(effectsArg(args))).map((c) => Number(c.id)));
     }
     const out = g.suggest(seeds, { format, civs: parseCivList(arg("civs")), limit: Number(arg("limit") ?? 20), only });
     console.log(`種: ${[...seeds.keys()].map((id) => `《${g.card(id)!.label}》`).join(" ")}\n`);

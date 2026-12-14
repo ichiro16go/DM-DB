@@ -40,7 +40,7 @@ export const PRICES: Record<string, [number, number, number, number]> = {
   "claude-opus-5-5": [4, 20, 0.2, 5],
 };
 
-interface Card {
+export interface Card {
   id: number;
   name: string;
   type: string;
@@ -52,7 +52,7 @@ interface Card {
 const hasEffect = (as: Ability[]) =>
   as.some((a) => !["blocker", "breaker", "speedAttacker", "powerAttacker", "slayer", "guardman", "shieldTrigger"].includes(a.kind));
 
-function loadCards(engine: SearchEngine): Card[] {
+export function loadCards(engine: SearchEngine): Card[] {
   const out: Card[] = [];
   for (const q of ["is:creature f:original", "is:spell f:original"])
     for (let page = 1; ; page++) {
@@ -71,7 +71,7 @@ function loadCards(engine: SearchEngine): Card[] {
 }
 
 /** Worked examples covering the main shapes, taken from grammar-readable cards (never from the sample). */
-function pickExamples(cards: Card[], exclude: Set<number>): ExampleCard[] {
+export function pickExamples(cards: Card[], exclude: Set<number>): ExampleCard[] {
   const readable = cards.filter((c) => c.grammar && !exclude.has(c.id));
   const kinds = (c: Card) => c.grammar!.map((a) => a.kind);
   const steps = (c: Card) =>
@@ -114,7 +114,7 @@ function pickExamples(cards: Card[], exclude: Set<number>): ExampleCard[] {
   return out;
 }
 
-async function pool<T>(items: T[], n: number, fn: (x: T, i: number) => Promise<void>) {
+export async function pool<T>(items: T[], n: number, fn: (x: T, i: number) => Promise<void>) {
   let next = 0;
   await Promise.all(
     Array.from({ length: n }, async () => {

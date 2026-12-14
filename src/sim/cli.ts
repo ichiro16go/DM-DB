@@ -3,11 +3,13 @@
  *
  *   npm run sim -- [--games=100] [--seed=1] [--deck-a=火] [--deck-b=水] [--agent-a=greedy] [--agent-b=random]
  *                  [--out=data/sim/<time>] [--max-records=20] [--quiet] [--learn[=data/graph.sqlite]]
+ *                  [--effects=grammar|verified|partial]
  *
  * --deck-a / --deck-b:
  *   火 / 火自然          auto-generated from the DB's creatures of those civilizations that the simulator supports
  *   vanilla:火           the same, vanilla creatures only
  *   deck:<id>            a deck saved in the deck editor (every card must be supported)
+ * --effects: also play cards Claude converted (src/sim/llm/store.ts; default grammar only)
  * --agent-a / --agent-b: greedy | random | mc | mc:<budget> | ismcts | ismcts:<budget>
  *
  * --learn: add the results (cards used and won with) to the synergy graph's learned statistics
@@ -30,6 +32,7 @@ import { ismctsAgent } from "./agents/ismcts.js";
 import { mcAgent } from "./agents/mc.js";
 import { randomAgent } from "./agents/random.js";
 import { fromCardItem, type SimCard } from "./cards.js";
+import { convertedEffects, effectsArg } from "./llm/store.js";
 import { loadSimPool } from "./pool.js";
 import { learnFromGames } from "../graph/learn.js";
 import { DEFAULT_GRAPH_PATH } from "../graph/paths.js";
@@ -66,7 +69,8 @@ async function main() {
   const engine = new SearchEngine(db);
 
   // Card pool: creatures and spells legal in オリジナル whose every ability the simulator supports.
-  const pool = loadSimPool(engine);
+  const converted = convertedEffects(effectsArg(argv));
+  const pool = loadSimPool(engine, "original", converted);
 
   const deckRng = new Rng(seed).fork(99);
   const deckOf = async (spec: string): Promise<SimCard[]> => {
@@ -79,7 +83,7 @@ async function main() {
         if (!r.cardId) throw new Error(`「${c.name}」を特定できません`);
         const item = engine.card(r.cardId);
         if (!item) throw new Error(`card ${r.cardId} not found`);
-        for (let i = 0; i < c.count; i++) out.push(fromCardItem(item));
+        for (let i = 0; i < c.count; i++) out.push(fromCardItem(item, { converted }));
       }
       return out;
     }

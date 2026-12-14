@@ -3,11 +3,13 @@
  *
  *   npm run evolve -- <カード名…> [--civs=火自然] [--games=100] [--rounds=10] [--tries=4] [--margin=0.02]
  *                     [--opponents=火自然,水闇,光水,火闇,光自然] [--agent=greedy] [--seed=1] [--learn] [--out=dir]
+ *                     [--effects=grammar|verified|partial]
  *
  * <カード名…>: cards kept in the deck (the simulator must support them; see npm run sim:coverage).
  * --opponents: the gauntlet ("仮想敵"), comma-separated: civilizations ("火自然" = an auto-generated deck)
  *              or an earlier run's result.json (its final deck: evolved decks as each other's opponents).
  * --holdout=N: games of the final check on fresh games (default max(200, 2 × games)).
+ * --effects: also use cards Claude converted (src/sim/llm/store.ts; default grammar only).
  * --learn: add every game to the synergy graph's learned statistics.
  * Output: <out>/report.md and result.json (default data/evolve/<time>).
  */
@@ -26,6 +28,7 @@ import { mcAgent } from "./agents/mc.js";
 import { randomAgent } from "./agents/random.js";
 import { generateDeck, parseCivs } from "./deckgen.js";
 import { deckText, evolveDeck, pct, type Opponent } from "./evolve.js";
+import { convertedEffects, effectsArg } from "./llm/store.js";
 import { loadSimPool } from "./pool.js";
 import { Rng, seedOf } from "./rng.js";
 
@@ -50,7 +53,8 @@ async function main() {
   const seed = seedOf(arg("seed") ?? "1");
   const db = openDb(arg("db") ?? DEFAULT_DB_PATH);
   const engine = new SearchEngine(db);
-  const pool = loadSimPool(engine);
+  const effects = effectsArg(args);
+  const pool = loadSimPool(engine, "original", convertedEffects(effects));
   const byId = new Map(pool.map((c) => [c.id, c]));
   const resolver = new CardResolver(db);
   const seeds = names.map((n) => {
@@ -69,7 +73,7 @@ async function main() {
     const prev = JSON.parse(readFileSync(spec, "utf8")) as { seeds: string[]; final: { deck: Record<string, number> } };
     const deck = Object.entries(prev.final.deck).flatMap(([id, n]) => {
       const c = byId.get(id);
-      if (!c) throw new Error(`${spec}: card ${id} is not in the simulator's pool`);
+      if (!c) throw new Error(`${spec}: card ${id} is not in the simulator's pool（Claude の変換を使ったデッキなら --effects を合わせる）`);
       return Array<typeof c>(n).fill(c);
     });
     return { name: `改良済み${prev.seeds.map((id) => `《${byId.get(id)?.name}》`).join("")}軸`, deck };
@@ -117,6 +121,9 @@ async function main() {
     `- 1回の評価: ${res.initial.eval.games}戦（各デッキで同じ対戦を再現して比べる）、シード ${seed}`,
     `- 勝率（選んだ対戦）: ${pct(res.initial.eval.winRate)} → ${pct(res.final.eval.winRate)}（${res.rounds.length}ラウンド、${((Date.now() - t0) / 1000).toFixed(1)}秒）`,
     `- 勝率（選ぶのに使っていない別の${res.holdout.final.games}戦）: ${pct(res.holdout.initial.winRate)} → ${pct(res.holdout.final.winRate)}`,
+    effects !== "grammar"
+      ? `- 効果: ${effects}（Claude で変換したカードを含む。最終デッキ中 ${[...res.final.deck.keys()].filter((id) => byId.get(id)?.effects === "llm").length}種、†印）`
+      : "",
     learned ? `- グラフに学習: ${learned}局` : "",
     ``,
     `## 最終デッキ`,
@@ -156,6 +163,7 @@ async function main() {
       {
         seed,
         seeds,
+        effects,
         opponents: opponents.map((o) => ({ name: o.name, deck: o.deck.map((c) => c.id) })),
         initial: { deck: Object.fromEntries(res.initial.deck), winRate: res.initial.eval.winRate },
         final: { deck: Object.fromEntries(res.final.deck), winRate: res.final.eval.winRate },

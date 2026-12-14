@@ -102,11 +102,15 @@ export function deckCards(list: DeckList, byId: Map<string, SimCard>): SimCard[]
   return out.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name, "ja"));
 }
 
+/** One line per card; † = abilities from Claude's conversion (Phase 3b), not the grammar. */
 export function deckText(list: DeckList, byId: Map<string, SimCard>): string[] {
   return [...list]
     .map(([id, n]) => ({ c: byId.get(id)!, n }))
     .sort((a, b) => a.c.cost - b.c.cost || a.c.name.localeCompare(b.c.name, "ja"))
-    .map(({ c, n }) => `${n} ${c.name}（${c.civs.join("/") || "無色"}・コスト${c.cost}・${c.type === "spell" ? "呪文" : `パワー${c.power}`}）`);
+    .map(
+      ({ c, n }) =>
+        `${n} ${c.name}${c.effects === "llm" ? "†" : ""}（${c.civs.join("/") || "無色"}・コスト${c.cost}・${c.type === "spell" ? "呪文" : `パワー${c.power}`}）`,
+    );
 }
 
 export function evolveDeck(o: EvolveOptions): EvolveResult {
