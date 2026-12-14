@@ -86,6 +86,13 @@
 - 結論：全件の変換は Haiku 5.5 で行うのがよい（約$1〜2）。実行はユーザーの了承待ち
 - 試験運転を受けた修正：モデルが答えを書き直した場合は最後の JSON を採る、文明の値をプロンプトに明記、本文を対応外にした呪文を矛盾と数えない
 
+### 2026-12-14　シナジーグラフ（Graph RAG）
+
+- 目的：カードどうしのシナジーを重み付きのグラフにし、AI が自分でデッキを組み、仮想敵と対戦させて改良するループの土台にする（設計は `docs/graph-design.md`）
+- カードの文から種族・能力・カード名の参照とテーマ（墓地・呪文など）を読み取り、デッキリストの同時採用、シミュレーションで一緒に勝った組と合わせる。個人化 PageRank で候補を出し、経路を理由として返す。CLI（`npm run graph`）と MCP（`graph_synergy` / `graph_profile`）、`npm run sim -- --learn`
+- つまずき：前回のコミットで cheerio が `^1.2.0` から `^0.22.0` に下がっており、クロールが `cheerio.load is not a function` で止まった → `^1.2.0` に戻した
+- つまずき：「ドラゴン・クリーチャー」の「ドラゴン」を、より長い種族名の一部と見なして拾い損ねた → 「・クリーチャー」などが続く場合は種族の言及とする
+
 ## 運用メモ
 
 - Web UI：https://dm-card-db-ruvybqhhka-an.a.run.app （ユーザー名 `dm`、パスワードは `gcloud secrets versions access latest --secret=dm-auth-password --project=duel-master-db`）

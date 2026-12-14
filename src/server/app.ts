@@ -10,6 +10,7 @@ import { FIELDS } from "../search/compile.js";
 import { QueryError, SearchEngine, type Order } from "../search/engine.js";
 import { parseDeckText, validateDeck, type DeckInput, type Format } from "../deck/validate.js";
 import { createMcpServer } from "../mcp/tools.js";
+import type { SynergyGraph } from "../graph/query.js";
 import type { DbHolder } from "./db-holder.js";
 
 /**
@@ -32,6 +33,8 @@ export interface AppOptions {
   decks?: DeckStore;
   /** Meta (環境) data; /api/meta routes are only mounted when given. */
   meta?: MetaService;
+  /** Synergy graph for the graph_* MCP tools (optional). */
+  graph?: SynergyGraph;
   /** Directory of local simulation runs (`data/sim`); /api/sim routes are mounted when given. */
   simDir?: string;
 }
@@ -186,7 +189,7 @@ export function createApp(source: DbSource, opts: AppOptions = {}): Hono<AppEnv>
 
   // MCP over Streamable HTTP, stateless: a fresh server per request bound to the current DB.
   const mcp = async (c: Context) => {
-    const server = createMcpServer(dbOf(), { meta: opts.meta, decks: opts.decks });
+    const server = createMcpServer(dbOf(), { meta: opts.meta, decks: opts.decks, graph: opts.graph });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     try {

@@ -2,13 +2,16 @@
  * Run AI vs AI games and write the records.
  *
  *   npm run sim -- [--games=100] [--seed=1] [--deck-a=火] [--deck-b=水] [--agent-a=greedy] [--agent-b=random]
- *                  [--out=data/sim/<time>] [--max-records=20] [--quiet]
+ *                  [--out=data/sim/<time>] [--max-records=20] [--quiet] [--learn[=data/graph.sqlite]]
  *
  * --deck-a / --deck-b:
  *   火 / 火自然          auto-generated from the DB's creatures of those civilizations that the simulator supports
  *   vanilla:火           the same, vanilla creatures only
  *   deck:<id>            a deck saved in the deck editor (every card must be supported)
  * --agent-a / --agent-b: greedy | random | mc | mc:<budget> | ismcts | ismcts:<budget>
+ *
+ * --learn: add the results (cards used and won with) to the synergy graph's learned statistics
+ *          (src/graph/learn.ts). Build the graph first with npm run graph:build.
  *
  * Output: summary.json / summary.txt, and game-NNNN.json (replayable) + game-NNNN.txt (棋譜) for
  * the first --max-records games.
@@ -27,6 +30,9 @@ import { ismctsAgent } from "./agents/ismcts.js";
 import { mcAgent } from "./agents/mc.js";
 import { randomAgent } from "./agents/random.js";
 import { fromCardItem, type SimCard } from "./cards.js";
+import { loadSimPool } from "./pool.js";
+import { learnFromGames } from "../graph/learn.js";
+import { DEFAULT_GRAPH_PATH } from "../graph/paths.js";
 import { generateDeck, parseCivs } from "./deckgen.js";
 import { recordToText, summaryToText } from "./log.js";
 import { Rng, seedOf } from "./rng.js";
@@ -60,19 +66,7 @@ async function main() {
   const engine = new SearchEngine(db);
 
   // Card pool: creatures and spells legal in オリジナル whose every ability the simulator supports.
-  const pool: SimCard[] = [];
-  for (const q of ["is:creature f:original", "is:spell f:original"])
-    for (let page = 1; ; page++) {
-      const r = engine.search(q, { pageSize: 500, page, unique: "cards" });
-      for (const c of r.items) {
-        try {
-          pool.push(fromCardItem(c));
-        } catch {
-          // unsupported card (evolution, a sentence the grammar does not read …): see npm run sim:coverage
-        }
-      }
-      if (page * 500 >= r.total) break;
-    }
+  const pool = loadSimPool(engine);
 
   const deckRng = new Rng(seed).fork(99);
   const deckOf = async (spec: string): Promise<SimCard[]> => {
@@ -116,6 +110,10 @@ async function main() {
   writeFileSync(join(out, "summary.json"), JSON.stringify({ seed, decks: decks.map((d) => d.map((c) => c.name)), ...summary }, null, 1));
   const text = summaryToText(summary);
   writeFileSync(join(out, "summary.txt"), `seed=${seed}\n${text}\n`);
+  if (flag("learn") || arg("learn")) {
+    const r = learnFromGames(arg("learn") ?? DEFAULT_GRAPH_PATH, records);
+    if (!flag("quiet")) console.log(`グラフに学習: ${r.games}局 / カード${r.cardRows}種 / 組み合わせ${r.pairRows}組`);
+  }
   if (!flag("quiet")) console.log(`${text}\n\n棋譜: ${relative(process.cwd(), out) || out}/game-0001.txt …（最初の${Math.min(games, maxRecords)}局）`);
 }
 

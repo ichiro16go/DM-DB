@@ -11,6 +11,7 @@ import type { MetaService } from "../meta/service.js";
 import type { DeckStore } from "../decks/store.js";
 import { QueryError, SearchEngine, type CardSummary } from "../search/engine.js";
 import { parseDeckText, validateDeck } from "../deck/validate.js";
+import { renderCardLine, type SynergyGraph } from "../graph/query.js";
 
 const fieldHelp = Object.values(FIELDS)
   .map((f) => `- ${f.names.join("/")}: ${f.description} (例 ${f.example})`)
@@ -42,6 +43,8 @@ function renderCard(c: CardSummary): string {
 export interface McpExtras {
   meta?: MetaService;
   decks?: DeckStore;
+  /** Synergy graph (data/graph.sqlite); graph_* tools are registered when given. */
+  graph?: SynergyGraph;
 }
 
 export function createMcpServer(db: Database, extras: McpExtras = {}): McpServer {
@@ -139,6 +142,63 @@ export function createMcpServer(db: Database, extras: McpExtras = {}): McpServer
       };
     },
   );
+
+  if (extras.graph) {
+    const graph = extras.graph;
+    const civList = (s?: string) => {
+      const out = ["光", "水", "闇", "火", "自然"].filter((c) => s?.includes(c));
+      return out.length ? out : undefined;
+    };
+    server.registerTool(
+      "graph_synergy",
+      {
+        title: "シナジーの近いカード（グラフ検索）",
+        description:
+          "カード（複数可）を起点にシナジーグラフをたどり、一緒に使うとよいカードを理由付きで返す。理由は「種族・能力・名前の参照」「墓地・呪文などのテーマ（支える/活かす）」「大会デッキでの同時採用」「シミュレーションで好相性」の経路。デッキの軸を決めた後の候補集めに使う。",
+        inputSchema: {
+          cards: z.array(z.string()).min(1).describe("起点のカード名（デッキの軸）"),
+          weights: z.array(z.number()).optional().describe("cards と同じ順の重み（例：採用枚数）。省略時はすべて1"),
+          format: z.enum(["original", "advance"]).default("original"),
+          civs: z.string().optional().describe("使ってよい文明（例「火自然」）。そのいずれかだけで構成されたカードに絞る"),
+          limit: z.number().int().min(1).max(60).default(20),
+        },
+      },
+      async ({ cards, weights, format, civs, limit }) => {
+        const seeds = new Map<number, number>();
+        const missing: string[] = [];
+        cards.forEach((name, i) => {
+          const hit = graph.findCards(name)[0];
+          if (hit?.cardId != null) seeds.set(hit.cardId, weights?.[i] ?? 1);
+          else missing.push(name);
+        });
+        if (seeds.size === 0) return { content: [{ type: "text", text: `見つかりませんでした: ${missing.join(", ")}` }], isError: true };
+        const out = graph.suggest(seeds, { format, civs: civList(civs), limit });
+        const head = `起点: ${[...seeds.keys()].map((id) => `《${graph.card(id)!.label}》`).join(" ")}${missing.length ? `（見つからない: ${missing.join(", ")}）` : ""}`;
+        const body = out.map((s, i) => `${i + 1}. ${renderCardLine(s.name, s.attrs)} [${s.score}]\n${s.reasons.map((r) => `   - ${r}`).join("\n")}`);
+        return { content: [{ type: "text", text: [head, ...body].join("\n") }] };
+      },
+    );
+    server.registerTool(
+      "graph_profile",
+      {
+        title: "カードのシナジー情報（グラフ）",
+        description: "1枚のカードについて、グラフ上のつながり（参照する種族・能力・カード名、テーマ、同時採用、シミュレーションでの相性）を返す",
+        inputSchema: { name: z.string(), limit: z.number().int().min(1).max(100).default(30) },
+      },
+      async ({ name, limit }) => {
+        const hit = graph.findCards(name)[0];
+        if (hit?.cardId == null) return { content: [{ type: "text", text: "見つかりませんでした" }], isError: true };
+        const edges = graph.profile(hit.cardId).slice(0, limit);
+        const wr = graph.cardWinRate.get(hit.cardId);
+        const lines = [
+          renderCardLine(hit.label, hit.attrs),
+          wr !== undefined ? `シミュレーションでの使用時勝率（平滑化）: ${(wr * 100).toFixed(1)}%` : null,
+          ...edges.map((e) => `- ${e.label}: ${e.target}${e.evidence ? `「${e.evidence}」` : ""}`),
+        ].filter(Boolean);
+        return { content: [{ type: "text", text: lines.join("\n") }] };
+      },
+    );
+  }
 
   server.registerTool(
     "validate_deck",
