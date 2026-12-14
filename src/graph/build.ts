@@ -256,7 +256,9 @@ export function buildGraph(cardDb: DB, outPath: string, opts: { decklists?: Deck
     for (const l of d.lines) {
       if (l.name === "?" || l.zone !== "main") continue;
       const r = resolver.resolve(l.name);
-      if (!r.cardId || (r.method !== "exact" && r.method !== "loose")) {
+      // "partial" = the only card whose name contains the (3+ char) transcription; truncated
+      // names in hand-transcribed lists are common. Fuzzy matches are too risky for co-occurrence.
+      if (!r.cardId || r.method === "fuzzy") {
         unresolved++;
         continue;
       }
