@@ -22,6 +22,7 @@ interface TriggerMatch {
   fromNonHandOnly?: boolean;
   includeNonCreature?: boolean;
   triggerRace?: string;
+  triggerCiv?: Civ;
   summonOnly?: boolean;
   oncePerTurn?: boolean;
   oncePerGame?: "finalDeclaration" | "mugetsu99";
@@ -66,6 +67,7 @@ const TRIGGER_PREFIXES: [RegExp, TriggerMatch][] = [
   [/^このクリーチャーをバトルゾーンに出した時、/, { when: ["enter"] }],
   [/^このクリーチャーが攻撃またはブロックした時、/, { when: ["attack", "block"] }],
   [/^このクリーチャーが攻撃する時、/, { when: ["attack"] }],
+  [/^自分の他の火のクリーチャーが攻撃する時、/, { when: ["ownOtherAttack"], triggerCiv: "火" }],
   [/^各ターン、このクリーチャーの最初の攻撃の終わりに、/, { when: ["attackEnd"], oncePerTurn: true }],
   [/^このクリーチャーの攻撃の終わりに、/, { when: ["attackEnd"] }],
   [/^このクリーチャーがブロックした時、/, { when: ["block"] }],
@@ -82,9 +84,12 @@ const CONDITION_PREFIXES: [RegExp, Condition][] = [
   [/^自分のシールドが相手より(?:も)?多ければ、/, "moreShieldsThanOpp"],
   [/^そのターン中にクリーチャーが攻撃していなければ、/, "noAttackThisTurn"],
   [/^このターンに2つ以上自分のシールドがブレイクされていなければ、/, "ownShieldsBrokenLessThan2"],
+  [/^このクリーチャーがアンタップしていれば、/, "selfUntapped"],
 ];
 
 export function splitTrigger(line: string): (TriggerMatch & { body: string }) | null {
+  // シビルカウントN：the condition below carries the count
+  line = line.replace(/^シビルカウント\s*\d+\s*[:：]\s*/, "");
   const ownRaceM = line.match(/^各ターンに1度、自分の(.+?)が出た時、/);
   if (ownRaceM) {
     return { when: ["ownEnter"], oncePerTurn: true, triggerRace: ownRaceM[1]!.trim(), body: line.slice(ownRaceM[0].length) };
@@ -99,7 +104,9 @@ export function splitTrigger(line: string): (TriggerMatch & { body: string }) | 
       let conditionCount: number | undefined = meta.conditionCount;
       if (!condition) {
         const raceCond = body.match(/^自分の他の(.+?)があれば、/);
-        const manaCivCond = body.match(/^自分のマナゾーンに(光|水|闇|火|自然)のカードが(\d+)枚以上あれば、/);
+        const manaCivCond =
+          body.match(/^自分のマナゾーンに(光|水|闇|火|自然)のカードが(\d+)枚以上あれば、/) ?? body.match(/^自分のマナゾーンに(光|水|闇|火|自然)文明があれば、/);
+        const civElemCond = body.match(/^自分の(光|水|闇|火|自然)のクリーチャーまたは\1のタマシードが合計(\d+)つ以上あれば、/);
         if (raceCond) {
           condition = "hasOtherRace";
           conditionRace = raceCond[1]!.trim();
@@ -107,8 +114,13 @@ export function splitTrigger(line: string): (TriggerMatch & { body: string }) | 
         } else if (manaCivCond) {
           condition = "manaCivCount";
           conditionCiv = manaCivCond[1] as Civ;
-          conditionCount = Number(manaCivCond[2]);
+          conditionCount = Number(manaCivCond[2] ?? 1);
           body = body.slice(manaCivCond[0].length);
+        } else if (civElemCond) {
+          condition = "civElementCount";
+          conditionCiv = civElemCond[1] as Civ;
+          conditionCount = Number(civElemCond[2]);
+          body = body.slice(civElemCond[0].length);
         } else {
           for (const [cre, cond] of CONDITION_PREFIXES) {
             const cm = body.match(cre);
@@ -293,6 +305,30 @@ export function parseSentence(raw: string, ctx: Ctx): Step[] | null {
     ];
   }
   if (s === "このクリーチャーを破壊する") return [{ op: "destroy", target: "self" }];
+  // object omitted: the source creature (「このクリーチャーがアンタップしていれば、手札に戻す」)
+  if (s === "手札に戻す") return [{ op: "toHand", target: "self" }];
+  if ((m = s.match(/^自分の手札を(\d+)枚捨ててもよい$/))) return [{ op: "discard", player: "self", n: Number(m[1]), random: false, optional: true }];
+  if (s === "自分の手札を好きな数捨ててもよい") {
+    const as = newVar(ctx);
+    return [
+      { op: "select", as, from: { zone: "hand", owner: "self" }, count: "all", upTo: true },
+      { op: "toGraveyard", target: as },
+    ];
+  }
+  if ((m = s.match(/^カードを(\d+)枚、自分のマナゾーンから自分の墓地に置く$/))) {
+    const as = newVar(ctx);
+    return [
+      { op: "select", as, from: { zone: "mana", owner: "self" }, count: Number(m[1]) },
+      { op: "toGraveyard", target: as },
+    ];
+  }
+  if ((m = s.match(/^相手はカードを(\d+)枚、自分自身のマナゾーンから選び、持ち主の墓地に置く$/))) {
+    const as = newVar(ctx);
+    return [
+      { op: "select", as, from: { zone: "mana", owner: "opponent" }, count: Number(m[1]), chooser: "opponent" },
+      { op: "toGraveyard", target: as },
+    ];
+  }
   if ((m = s.match(/^相手の手札を(\d+)枚見ないで選び、捨てさせる$/))) {
     const as = newVar(ctx);
     return [
@@ -776,6 +812,25 @@ export function parseBody(body: string, ctx: Ctx): Step[] | null {
       }
     }
 
+    // 「自分の手札を1枚捨てる。それができなければ、このクリーチャーを破壊する。」 (クミタテ・チュリス)
+    if (cur === "それができなければ、このクリーチャーを破壊する。") {
+      const last = out[out.length - 1];
+      if (last?.op !== "discard") return null;
+      last.orDestroySelf = true;
+      continue;
+    }
+    // 「こうして捨てたカード1枚につき、相手の…クリーチャーを1体選び、破壊する。」 (“轟轟轟”ブランド)
+    const perDiscard = cur.match(/^こうして捨てたカード1枚につき、(.+)$/);
+    if (perDiscard) {
+      const discarded = ctx.last;
+      const steps = parseSentence(perDiscard[1]!, ctx);
+      const first = steps?.[0];
+      if (!discarded || !steps || first?.op !== "select" || first.count !== 1) return null;
+      first.countOf = discarded;
+      out.push(...steps);
+      continue;
+    }
+
     let sentence = cur;
     if (sentence.startsWith("そうしたら、")) {
       // Attach abortOnDecline to the most recent optional step in the previous sentence (e.g. select(optional) + toMana)
@@ -896,6 +951,7 @@ export function parseCardText(lines: string[], isSpell: boolean): ParsedCard {
             ...(trig.fromNonHandOnly ? { fromNonHandOnly: true } : {}),
             ...(trig.includeNonCreature ? { includeNonCreature: true } : {}),
             ...(trig.triggerRace ? { triggerRace: trig.triggerRace } : {}),
+            ...(trig.triggerCiv ? { triggerCiv: trig.triggerCiv } : {}),
             ...(trig.summonOnly && when === "enter" ? { summonOnly: true } : {}),
             ...(trig.oncePerTurn ? { oncePerTurn: true } : {}),
             ...(trig.oncePerGame ? { oncePerGame: trig.oncePerGame } : {}),

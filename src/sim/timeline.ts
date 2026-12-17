@@ -561,6 +561,8 @@ function shortTag(a: Ability): string | null {
       return `革命0`;
     case "rev0FreeSummon":
       return `革命0召喚`;
+    case "noUntap":
+      return `アンタップしない`;
     case "spell":
       return null;
   }

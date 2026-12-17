@@ -129,11 +129,26 @@ export function sasageruValue(s: GameState, iid: number): number {
   return total;
 }
 
+/** Cards in `p`'s hand other than `card` (G・G・G counts the hand without the card being played). */
+function otherHandCards(s: GameState, p: PlayerId, card: SimCard): number {
+  const hand = s.players[p].hand;
+  return hand.length - (hand.some((iid) => cardOf(s, iid) === card) ? 1 : 0);
+}
+
 /** Summon payment for `card` by `p` after G・ゼロ, B・A・D, ササゲール, and active/static cost discounts (minimum cost 1 when discounted). */
 export function effectiveCreaturePayment(s: GameState, p: PlayerId, card: SimCard, opts?: { bad?: boolean; sacrifices?: number[] }): FacePayment {
   for (const a of card.abilities) {
     if (a.kind === "gZero") {
-      const cnt = s.players[p].battle.filter((c) => isElementActive(c) && hasRace(activeCard(s, c.iid).races, a.race)).length;
+      if (a.handOnlySelf) {
+        if (otherHandCards(s, p, card) === 0 && s.players[p].hand.some((iid) => cardOf(s, iid) === card)) return { cost: 0, civs: [] };
+        continue;
+      }
+      const cnt = s.players[p].battle.filter((c) => {
+        if (!isElementActive(c)) return false;
+        const ac = activeCard(s, c.iid);
+        if (a.civ) return isCreatureOnBoard(s, c) && ac.civs.includes(a.civ);
+        return a.race !== undefined && hasRace(ac.races, a.race);
+      }).length;
       if (cnt >= a.count) return { cost: 0, civs: [] };
     }
   }
@@ -147,6 +162,11 @@ export function effectiveCreaturePayment(s: GameState, p: PlayerId, card: SimCar
       } else if (a.when === "perOwnElement") {
         const elems = s.players[p].battle.filter((c) => isElementActive(c)).length;
         discount += elems * a.amount;
+      } else if (a.when === "handAtMost") {
+        if (otherHandCards(s, p, card) <= (a.count ?? 0)) discount += a.amount;
+      } else if (a.when === "perAttackedCreature") {
+        // attacks declared this turn (a creature attacking twice counts twice; rare enough to ignore)
+        if (s.active === p) discount += s.attacksThisTurn[p] * a.amount;
       }
     }
     if (opts?.bad && a.kind === "bad") discount += a.amount;
@@ -264,7 +284,8 @@ export function invasionCandidates(s: GameState, p: PlayerId, attackerIid: numbe
       const inv = c.abilities.find((a) => a.kind === "invasion");
       if (!inv || inv.kind !== "invasion" || !inv.zones.includes(zone)) continue;
       if (!atk.civs.some((civ) => inv.civs.includes(civ))) continue;
-      if (!hasRace(atk.races, inv.race)) continue;
+      // 「侵略：火のクリーチャー」: any creature of the civilization
+      if (inv.race !== "クリーチャー" && !hasRace(atk.races, inv.race)) continue;
       seen.add(c.id);
       out.push(iid);
     }
@@ -334,7 +355,8 @@ export function effectiveHas(s: GameState, iid: number, kw: GrantedKeyword): boo
     for (const c of s.players[owner].battle) {
       if (isSealed(c)) continue;
       for (const a of activeCard(s, c.iid).abilities) {
-        if (a.kind === "auraSpeedAttacker" && a.races.some((r) => hasRace(card.races, r))) return true;
+        if (a.kind !== "auraSpeedAttacker") continue;
+        if (a.races?.some((r) => hasRace(card.races, r)) || a.civs?.some((cv) => card.civs.includes(cv))) return true;
       }
     }
   }
@@ -535,6 +557,7 @@ export function attackTargets(s: GameState, c: Creature): ("player" | number)[] 
   const condSa = card.abilities.some((a) => {
     if (a.kind !== "conditionalSa") return false;
     if (a.when === "oppNoShields") return s.players[other(s.active)].shields.length === 0;
+    if (a.when === "handAtMost") return s.players[s.active].hand.length <= (a.count ?? 0);
     if (a.when === "manaCivCount" && a.civ) {
       return s.players[s.active].mana.filter((m) => cardOf(s, m.iid).civs.includes(a.civ!)).length >= (a.count ?? 0);
     }

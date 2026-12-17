@@ -439,11 +439,11 @@ export class Game {
     const ownerMana = s.players[owner].mana.length;
     const summoned = opts?.summoned ?? false;
     const fromZone = opts?.fromZone ?? "hand";
-    const sources: SimCard[] = [
-      ...s.players[opp].battle.map((c) => activeCard(s, c.iid)),
-      ...s.players[opp].shields.filter((x) => s.players[opp].faceUpShields.includes(x)).map((x) => cardOf(s, x)),
+    const sources: [number, SimCard][] = [
+      ...s.players[opp].battle.map((c): [number, SimCard] => [c.iid, activeCard(s, c.iid)]),
+      ...s.players[opp].shields.filter((x) => s.players[opp].faceUpShields.includes(x)).map((x): [number, SimCard] => [x, cardOf(s, x)]),
     ];
-    for (const sc of sources) {
+    for (const [srcIid, sc] of sources) {
       for (const a of sc.abilities) {
         if (a.kind !== "enterReplace") continue;
         // `a.turn` is relative to `opp` (the controller of the replacement card)
@@ -452,6 +452,12 @@ export class Game {
         if (a.costOverMana && cost <= ownerMana) continue;
         if (a.nonSummonOnly && summoned) continue;
         if (a.fromNonHandOnly && fromZone === "hand") continue;
+        if (a.ownHandAtMost !== undefined && s.players[opp].hand.length > a.ownHandAtMost) continue;
+        if (a.oncePerTurn) {
+          // the negated iid keeps it apart from the card's once-per-turn triggered abilities
+          if (s.oncePerTurnTriggered.includes(-srcIid - 1)) continue;
+          s.oncePerTurnTriggered.push(-srcIid - 1);
+        }
         return a.to;
       }
     }
@@ -849,6 +855,19 @@ export class Game {
         const sc = s.players[controller].battle.find((c) => c.iid === source);
         return !!sc && sc.tapped && !s.inExtraTurn;
       }
+      case "selfUntapped": {
+        const sc = s.players[controller].battle.find((c) => c.iid === source);
+        return !!sc && !sc.tapped;
+      }
+      case "civElementCount":
+        return (
+          conditionCiv !== undefined &&
+          s.players[controller].battle.filter((c) => {
+            if (!isElementActive(c)) return false;
+            const ac = activeCard(s, c.iid);
+            return (ac.type === "creature" || ac.type === "tamaseed") && ac.civs.includes(conditionCiv);
+          }).length >= (conditionCount ?? 0)
+        );
     }
   }
 
@@ -878,6 +897,20 @@ export class Game {
           ...(a.oncePerGame ? { oncePerGame: a.oncePerGame } : {}),
         });
       }
+  }
+
+  /** 「自分の他の<文明>のクリーチャーが攻撃する時」 on `p`'s other creatures (悪名き侵略 レッドアウト). */
+  private queueOwnOtherAttack(p: PlayerId, attacker: number) {
+    const s = this.state;
+    const atk = activeCard(s, attacker);
+    for (const c of s.players[p].battle) {
+      if (c.iid === attacker || isSealed(c)) continue;
+      for (const a of activeCard(s, c.iid).abilities) {
+        if (a.kind !== "triggered" || a.when !== "ownOtherAttack") continue;
+        if (a.triggerCiv && !atk.civs.includes(a.triggerCiv)) continue;
+        s.queue.push({ id: s.nextAbilityId++, controller: p, source: c.iid, spell: false, optional: a.optional, effect: a.effect });
+      }
+    }
   }
 
   private queueSpell(controller: PlayerId, iid: number, bonus: Step[] | null = null, toDeckBottom = false) {
@@ -1201,13 +1234,18 @@ export class Game {
           f.vars[st.as] = [];
           return "done";
         }
-        const n = st.count === "all" ? cands.length : Math.min(st.count, cands.length);
+        const per = st.count === "all" ? cands.length : st.count;
+        const n = Math.min(st.countOf !== undefined ? per * this.refs(f, st.countOf).length : per, cands.length);
+        if (n === 0) {
+          f.vars[st.as] = [];
+          return "done";
+        }
         if (st.random) {
           const pool = [...cands];
           f.vars[st.as] = Array.from({ length: n }, () => pool.splice(this.rng.int(pool.length), 1)[0]!);
           return "done";
         }
-        if (st.count === "all" || (!st.upTo && cands.length <= n)) {
+        if ((st.count === "all" && !st.upTo) || (!st.upTo && cands.length <= n)) {
           f.vars[st.as] = cands.slice(0, n);
           return "done";
         }
@@ -1548,6 +1586,11 @@ export class Game {
       }
       case "discard": {
         const p = st.player === "opponent" ? other(ctl) : ctl;
+        if (st.orDestroySelf && s.players[p].hand.length < st.n) {
+          // 「それができなければ、このクリーチャーを破壊する」
+          if (this.locate(src)?.zone === "battle") this.destroy(src);
+          return "done";
+        }
         if (st.random) {
           for (let i = 0; i < st.n && s.players[p].hand.length > 0; i++) {
             const hand = s.players[p].hand;
@@ -1758,7 +1801,8 @@ export class Game {
       for (const m of tappedMana) if (chosen.has(m.iid)) m.tapped = false;
     }
     for (const c of pl.battle) {
-      if (!s.modifiers.some((m) => m.iid === c.iid && m.kind === "skipUntap")) c.tapped = false;
+      if (s.modifiers.some((m) => m.iid === c.iid && m.kind === "skipUntap") || has(activeCard(s, c.iid), "noUntap")) continue;
+      c.tapped = false;
     }
     for (const c of pl.battle) this.queueTriggers(c.iid, "turnStart");
     for (const c of s.players[other(p)].battle) this.queueTriggers(c.iid, "oppTurnStart");
@@ -2243,6 +2287,7 @@ export class Game {
           ...(balchurisHand.length > 0 ? { balchurisHand } : {}),
         };
         this.queueTriggers(a.attacker, "attack");
+        this.queueOwnOtherAttack(p, a.attacker);
         s.continuations.push({ k: "afterAttack" });
         s.continuations.push({ k: "counterStep", player: other(p) });
         s.continuations.push({ k: "counterStep", player: p });

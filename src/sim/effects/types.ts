@@ -14,6 +14,8 @@ export type Trigger =
   | "toHyperspatial"
   | "ownGraveLeft"
   | "attack"
+  /** 自分の他の<文明>のクリーチャーが攻撃する時 (悪名き侵略 レッドアウト) */
+  | "ownOtherAttack"
   | "attackEnd"
   | "block"
   | "destroyed"
@@ -35,7 +37,11 @@ export type Condition =
   | "fieldUnderAtLeast4"
   | "manaCivCount"
   | "ownShieldsBrokenLessThan2"
-  | "selfTappedAndNotExtraTurn";
+  | "selfTappedAndNotExtraTurn"
+  /** このクリーチャーがアンタップしていれば (グレイト“Ｓ-駆”) */
+  | "selfUntapped"
+  /** シビルカウント: 自分の<文明>のクリーチャーまたはタマシードが合計N以上 */
+  | "civElementCount";
 
 /** A sequence of steps, or "choose N of these modes" (modes may repeat when `repeat`). */
 export type Effect = Step[] | { chooseModes: number; repeat?: boolean; modes: Step[][] };
@@ -85,6 +91,8 @@ export type Step = (
       random?: boolean;
       /** chooser may see the candidate cards even in normally hidden zones (「相手の手札を見て」) */
       reveal?: boolean;
+      /** pick `count` per card in this variable (「こうして捨てたカード1枚につき、…を1体選び」) */
+      countOf?: Ref;
     }
   | {
       op: "lookTop";
@@ -123,7 +131,14 @@ export type Step = (
   | { op: "manaEqualMana" }
   | { op: "castSelfSpell" }
   | { op: "mill"; n: number; player?: "self" | "opponent" }
-  | { op: "discard"; player: "self" | "opponent"; n: number; random: boolean }
+  | {
+      op: "discard";
+      player: "self" | "opponent";
+      n: number;
+      random: boolean;
+      /** 「それができなければ、このクリーチャーを破壊する」 (クミタテ・チュリス) */
+      orDestroySelf?: boolean;
+    }
   | { op: "battle"; target: Ref; fighter?: Ref }
   | { op: "power"; target: Ref; plus: number; until: Until }
   | { op: "speedAttacker"; target: Ref; until: Until }

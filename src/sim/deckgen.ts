@@ -104,6 +104,7 @@ export const ABILITY_SCORE: Record<AbilityKind, number | ((a: Ability) => number
   rev2ShieldTrigger: 2.0,
   rev0Static: 2.0,
   rev0FreeSummon: 2.5,
+  noUntap: -1,
 };
 
 /**

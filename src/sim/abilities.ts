@@ -44,6 +44,8 @@ export type Ability =
       fromNonHandOnly?: boolean;
       includeNonCreature?: boolean;
       triggerRace?: string;
+      /** ownOtherAttack: only when the attacker has this civilization */
+      triggerCiv?: Civ;
       summonOnly?: boolean;
       oncePerTurn?: boolean;
       oncePerGame?: "finalDeclaration" | "mugetsu99";
@@ -62,9 +64,13 @@ export type Ability =
       nonSummonOnly?: boolean;
       fromNonHandOnly?: boolean;
       to: "mana" | "graveyard";
+      /** 自分のターンに1度 (楽蛇の虚 フミガルド) */
+      oncePerTurn?: boolean;
+      /** only while the replacement card's controller has at most this many cards in hand */
+      ownHandAtMost?: number;
     }
   /** 条件付きスピードアタッカー (鬼星の絆 フウジン天＆ライジン天 / キューブリック) */
-  | { kind: "conditionalSa"; when: "oppNoShields" | "manaCivCount"; civ?: Civ; count?: number }
+  | { kind: "conditionalSa"; when: "oppNoShields" | "manaCivCount" | "handAtMost"; civ?: Civ; count?: number }
   /** 相手はシールドゾーンにカードを置けない */
   | { kind: "noOppShieldAdd"; turn: "oppTurn" | "any" }
   /** G・ストライク: when broken, may choose an opponent creature: it cannot attack this turn */
@@ -105,8 +111,8 @@ export type Ability =
   | { kind: "lockShieldTrigger"; civs: Civ[] }
   /** 通常進化: must evolve onto a matching creature on board */
   | { kind: "evo"; race?: string; civs?: Civ[] }
-  /** G・ゼロ: free summon when condition on board is met */
-  | { kind: "gZero"; race: string; count: number }
+  /** G・ゼロ: free summon when `count` own creatures of the race / civilization are on board; マスターG・G・G: when this is the only card in hand */
+  | { kind: "gZero"; race?: string; civ?: Civ; count: number; handOnlySelf?: boolean }
   /** 常在コスト軽減 (アシステスト・シネラリア / クロカミ等) */
   | { kind: "costReduce"; amount: number; race?: string; cardType: "any" | "spell" | "creature" }
   /** 革命チェンジ: on attack of matching creature, swap with this card from hand */
@@ -138,7 +144,13 @@ export type Ability =
   /** 相手のターンのはじめに、相手はマナをmax枚までしかアンタップできない (ガ・リュザーク) */
   | { kind: "oppManaUntapLimit"; max: number }
   /** 自己コスト軽減 (モモミーズ'22: 墓地に非クリーチャー4枚以上で-90 / ジョランド: 自分のエレメント1つにつき-1) */
-  | { kind: "selfCostReduce"; amount: number; when: "graveNonCreatureCount" | "perOwnElement"; count?: number }
+  | {
+      kind: "selfCostReduce";
+      amount: number;
+      /** handAtMost: G・G・G (other cards in hand <= count); perAttackedCreature: per attack made this turn (フミガルド) */
+      when: "graveNonCreatureCount" | "perOwnElement" | "handAtMost" | "perAttackedCreature";
+      count?: number;
+    }
   /** 侵略 / S級侵略 (レッドゾーンF / ブラックゾーン / バイオレットゾーン) */
   | { kind: "invasion"; civs: Civ[]; race: string; zones: ("hand" | "graveyard" | "hyperspatial")[] }
   /** 攻撃中、相手はG・ストライクを使えない (レッドゾーンF) */
@@ -155,8 +167,10 @@ export type Ability =
   | { kind: "bad"; amount: number }
   /** B・A・D・S N: 呪文コストN軽減して詠唱、手札1枚捨て */
   | { kind: "bads"; amount: number }
-  /** 指定種族にスピードアタッカー付与 (ジョランド) */
-  | { kind: "auraSpeedAttacker"; races: string[] }
+  /** 指定種族 (ジョランド) / 文明 (レッドアウト) のクリーチャーにスピードアタッカー付与 */
+  | { kind: "auraSpeedAttacker"; races?: string[]; civs?: Civ[] }
+  /** 自分のターンのはじめにアンタップしない (ブンブン・チュリス) */
+  | { kind: "noUntap" }
   /** G・ブレイカー: 相手盾全ブレイク＋攻撃後に自盾全ブレイク */
   | { kind: "gBreaker" }
   /** 相手のクリーチャーは出たターン、攻撃できない (進封せし大悪魔) */
@@ -240,6 +254,30 @@ export const ABILITY_TABLE: Rule[] = [
   {
     re: /^相手のターンに相手のクリーチャーが召喚以外の方法で出る時、かわりにそのクリーチャーを墓地に置く。$/,
     make: () => ({ kind: "enterReplace", turn: "oppTurn", nonSummonOnly: true, to: "graveyard" }),
+  },
+  {
+    re: /^自分のターンに1度、相手のクリーチャーが出る時、自分の手札が(\d+)枚以下なら、かわりにそのクリーチャーを墓地に置いてもよい。$/,
+    make: (m) => ({ kind: "enterReplace", turn: "ownTurn", to: "graveyard", oncePerTurn: true, ownHandAtMost: Number(m[1]) }),
+  },
+  {
+    re: /^G・G・G\s*[:：]\s*自分の手札が(\d+)枚以下なら、このクリーチャーに「スピードアタッカー」を与える。$/,
+    make: (m) => ({ kind: "conditionalSa", when: "handAtMost", count: Number(m[1]) }),
+  },
+  {
+    re: /^G・G・G\s*[:：]\s*自分の手札が(\d+)枚以下なら、このクリーチャーの召喚コストを(\d+)少なくする。$/,
+    make: (m) => ({ kind: "selfCostReduce", amount: Number(m[2]), when: "handAtMost", count: Number(m[1]) }),
+  },
+  {
+    re: /^マスターG・G・G\s*[:：]\s*自分の手札がこのカードだけなら、このクリーチャーをコストを支払わずに召喚してもよい。$/,
+    make: () => ({ kind: "gZero", count: 0, handOnlySelf: true }),
+  },
+  {
+    re: /^このターン攻撃したクリーチャー1体につき、このクリーチャーの召喚コストを(\d+)少なくする。(?:ただし、?コストは0以下にはならない。)?$/,
+    make: (m) => ({ kind: "selfCostReduce", amount: Number(m[1]), when: "perAttackedCreature" }),
+  },
+  {
+    re: /^このクリーチャーは、?自分のターンのはじめにアンタップしない。$/,
+    make: () => ({ kind: "noUntap" }),
   },
   {
     re: /^相手のシールドがなければ、このクリーチャーに「スピードアタッカー」を与える。$/,
@@ -364,6 +402,10 @@ export const ABILITY_TABLE: Rule[] = [
     make: () => ({ kind: "balchuris" }),
   },
   {
+    re: /^G・ゼロ\s*[:：]\s*自分の(光|水|闇|火|自然)のクリーチャーが(\d+)体以上あれば、このクリーチャーをコストを支払わずに召喚してもよい。$/,
+    make: (m) => ({ kind: "gZero", civ: m[1] as Civ, count: Number(m[2]) }),
+  },
+  {
     re: /^G・ゼロ\s*[:：]\s*自分の(.+?)が(\d+)つ以上あれば、このクリーチャーをコストを支払わずに召喚してもよい。$/,
     make: (m) => ({ kind: "gZero", race: m[1]!.trim(), count: Number(m[2]) }),
   },
@@ -458,6 +500,10 @@ export const ABILITY_TABLE: Rule[] = [
   {
     re: /^B・A・D・S\s*(\d+)$/,
     make: (m) => ({ kind: "bads", amount: Number(m[1]) }),
+  },
+  {
+    re: /^自分の(光|水|闇|火|自然)のクリーチャーすべてに「スピードアタッカー」を与える。$/,
+    make: (m) => ({ kind: "auraSpeedAttacker", civs: [m[1] as Civ] }),
   },
   {
     re: /^自分の(.+?)または(.+?)すべてに「スピードアタッカー」を与える。$/,
@@ -559,6 +605,7 @@ export const TRIGGER_LABEL: Record<Trigger, string> = {
   toHyperspatial: "超次元移動時",
   ownGraveLeft: "自墓地離脱時",
   attack: "攻撃する時",
+  ownOtherAttack: "自分の他が攻撃する時",
   attackEnd: "攻撃の終わり",
   block: "ブロックした時",
   destroyed: "破壊された時",
@@ -659,7 +706,7 @@ export function abilityLabel(a: Ability): string {
     case "evo":
       return `進化(${a.race ?? a.civs?.join("/") ?? ""})`;
     case "gZero":
-      return `G・ゼロ(${a.race}${a.count})`;
+      return a.handOnlySelf ? "マスターG・G・G" : `G・ゼロ(${a.race ?? a.civ}${a.count})`;
     case "costReduce":
       return `${a.race ?? (a.cardType === "spell" ? "呪文" : "")}軽減-${a.amount}`;
     case "revChange":
@@ -691,7 +738,12 @@ export function abilityLabel(a: Ability): string {
     case "oppManaUntapLimit":
       return `相手マナアンタップ${a.max}制限`;
     case "selfCostReduce":
-      return a.when === "perOwnElement" ? `自エレメント軽減-${a.amount}` : `墓地非C軽減-${a.amount}`;
+      return {
+        perOwnElement: `自エレメント軽減-${a.amount}`,
+        graveNonCreatureCount: `墓地非C軽減-${a.amount}`,
+        handAtMost: `G・G・G軽減-${a.amount}`,
+        perAttackedCreature: `攻撃数軽減-${a.amount}`,
+      }[a.when];
     case "invasion":
       return `侵略(${a.civs.join("/")}${a.race})`;
     case "blockGStrikeWhileAttacking":
@@ -709,7 +761,9 @@ export function abilityLabel(a: Ability): string {
     case "bads":
       return `B・A・D・S ${a.amount}`;
     case "auraSpeedAttacker":
-      return `${a.races.join("/")}SA付与`;
+      return `${[...(a.races ?? []), ...(a.civs ?? [])].join("/")}SA付与`;
+    case "noUntap":
+      return "アンタップしない";
     case "gBreaker":
       return "G・ブレイカー";
     case "oppCannotAttackEnteredTurn":
