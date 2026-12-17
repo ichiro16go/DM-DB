@@ -208,17 +208,21 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
         }
 
         case "main": {
-          const card = (iid: number) =>
-            view.hand.find((h) => h.iid === iid)?.card ?? view.self.mana.find((m) => m.iid === iid)!.card;
+          const card = (iid: number) => view.hand.find((h) => h.iid === iid)?.card ?? view.self.mana.find((m) => m.iid === iid)?.card;
           const oppCheatMeta = plan ? hasOpponentCheatMeta(view) : false;
-          // Play G城 (e.g. ハッスル・キャッスル) if available
+          // Play G城 (e.g. ハッスル・キャッスル) or fields/tamaseeds (e.g. 卍 新世壊 卍, アアルカイトの電影) first
           const castles = legal.filter((a): a is Extract<Action, { type: "playCastle" }> => a.type === "playCastle");
           if (castles.length > 0) return castles[0]!;
+          const elements = legal.filter((a): a is Extract<Action, { type: "playElement" }> => a.type === "playElement");
+          if (elements.length > 0) {
+            return elements.sort((a, b) => (card(b.iid) ? cardScore(card(b.iid)!) : 0) - (card(a.iid) ? cardScore(card(a.iid)!) : 0))[0]!;
+          }
           // useful spells first (removal while there are targets), most valuable first
           const casts = legal
             .filter((a): a is Extract<Action, { type: "cast" }> => a.type === "cast")
             .filter((a) => {
               const c = card(a.iid);
+              if (!c) return true;
               const e = spellEffect(c);
               if (e && pointless(view, e)) return false;
               // Hold cheat-deployment spells (e.g. キユリのASMラジオ) when opponent has cheat-hate meta on board
@@ -228,9 +232,9 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
             .sort((a, b) => {
               const ca = card(a.iid);
               const cb = card(b.iid);
-              const earlyA = hasCardRole(plan, ca, "early") && view.turn <= (findCardRule(plan, ca)?.preferEarlyUntilTurn ?? 3) ? 1 : 0;
-              const earlyB = hasCardRole(plan, cb, "early") && view.turn <= (findCardRule(plan, cb)?.preferEarlyUntilTurn ?? 3) ? 1 : 0;
-              return earlyB - earlyA || cardScore(cb) - cardScore(ca);
+              const earlyA = ca && hasCardRole(plan, ca, "early") && view.turn <= (findCardRule(plan, ca)?.preferEarlyUntilTurn ?? 3) ? 1 : 0;
+              const earlyB = cb && hasCardRole(plan, cb, "early") && view.turn <= (findCardRule(plan, cb)?.preferEarlyUntilTurn ?? 3) ? 1 : 0;
+              return earlyB - earlyA || (cb ? cardScore(cb) : 0) - (ca ? cardScore(ca) : 0);
             });
           if (casts.length > 0) return casts[0]!;
           // never play a card whose own-deck milling could deck me out (「攻撃する時、自分の山札の上から13枚を墓地に置く」)
@@ -248,34 +252,45 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
             );
           const summons = legal
             .filter(
-              (a): a is Extract<Action, { type: "summon" | "summonFromMana" }> =>
-                a.type === "summon" || a.type === "summonFromMana",
+              (a): a is Extract<Action, { type: "summon" | "summonFromMana" | "summonFromHyperspatial" }> =>
+                a.type === "summon" || a.type === "summonFromMana" || a.type === "summonFromHyperspatial",
             )
-            .filter((a) => selfMill(card(a.iid)) * p.millSafety < view.self.deckCount)
+            .filter((a) => {
+              const c = card(a.iid);
+              return c ? selfMill(c) * p.millSafety < view.self.deckCount : true;
+            })
             .filter((a) => {
               if (!plan) return true;
               const c = card(a.iid);
+              if (!c) return true;
               // Hold reactive meta creatures prematurely when no threat is visible
               if (shouldHoldReactiveMeta(view, c, plan)) return false;
               // Hold non-summon cheat-engine creatures (e.g. ピザスター) under opponent cheat-hate meta unless board is empty
               if (oppCheatMeta && hasCardRole(plan, c, "cheat_engine") && view.self.battle.length > 0) return false;
               return true;
             });
-          if (summons.length === 0) return first("endMain")!;
+          if (summons.length === 0) {
+            const pShifts = legal.filter((a): a is Extract<Action, { type: "pandoraShift" }> => a.type === "pandoraShift");
+            if (pShifts.length > 0) return pShifts[0]!;
+            return first("endMain")!;
+          }
           // Prioritize early setup cards in early turns, lock_finisher vs counter decks, otherwise highest cost / score / evolution
           const counterThreat = plan ? opponentShowsCounterThreat(view) : false;
           return summons.sort((a, b) => {
             const ca = card(a.iid);
             const cb = card(b.iid);
-            const lockA = counterThreat && hasCardRole(plan, ca, "lock_finisher") ? 1 : 0;
-            const lockB = counterThreat && hasCardRole(plan, cb, "lock_finisher") ? 1 : 0;
-            const earlyA = hasCardRole(plan, ca, "early") && view.turn <= (findCardRule(plan, ca)?.preferEarlyUntilTurn ?? 3) ? 1 : 0;
-            const earlyB = hasCardRole(plan, cb, "early") && view.turn <= (findCardRule(plan, cb)?.preferEarlyUntilTurn ?? 3) ? 1 : 0;
+            const lockA = ca && counterThreat && hasCardRole(plan, ca, "lock_finisher") ? 1 : 0;
+            const lockB = cb && counterThreat && hasCardRole(plan, cb, "lock_finisher") ? 1 : 0;
+            const earlyA = ca && hasCardRole(plan, ca, "early") && view.turn <= (findCardRule(plan, ca)?.preferEarlyUntilTurn ?? 3) ? 1 : 0;
+            const earlyB = cb && hasCardRole(plan, cb, "early") && view.turn <= (findCardRule(plan, cb)?.preferEarlyUntilTurn ?? 3) ? 1 : 0;
+            const sacA = a.type === "summon" ? (a.sacrifices?.length ?? 0) + (a.bad ? 1 : 0) : 0;
+            const sacB = b.type === "summon" ? (b.sacrifices?.length ?? 0) + (b.bad ? 1 : 0) : 0;
             return (
               lockB - lockA ||
               earlyB - earlyA ||
-              cb.cost - ca.cost ||
-              cardScore(cb) - cardScore(ca) ||
+              (cb?.cost ?? 0) - (ca?.cost ?? 0) ||
+              (cb ? cardScore(cb) : 0) - (ca ? cardScore(ca) : 0) ||
+              sacA - sacB ||
               Number(b.on !== undefined) - Number(a.on !== undefined)
             );
           })[0]!;
@@ -324,8 +339,7 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
           const totalShields = view.self.shieldCount + view.opponent.shieldCount;
           const oniPush =
             plan?.style === "oni_aggro" &&
-            (totalShields <= 7 ||
-              (view.self.shieldCount === 0 && view.hand.some((h) => h.card.abilities.some((ab) => ab.kind === "oniEndCast"))));
+            (totalShields <= 7 || (view.self.shieldCount === 0 && view.hand.some((h) => h.card.abilities.some((ab) => ab.kind === "oniEndCast"))));
           const racing = hasLethal || view.opponent.shieldCount <= aggressiveAt || oniPush;
           const safeFromCounter = (c: SimCard) => view.opponent.battle.every((t) => has(t.card, "cannotAttack") || atk(t.card) <= def(c));
           const goodFace = face
@@ -344,6 +358,18 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
           const best = rcs[0]!;
           if (!atkCard || card(best.iid).cost >= atkCard.cost || cardScore(card(best.iid)) >= cardScore(atkCard)) return best;
           return first("noRevChange")!;
+        }
+
+        case "invasion": {
+          const invs = legal.filter((a): a is Extract<Action, { type: "invade" }> => a.type === "invade");
+          if (invs.length === 0) return first("doneInvasion")!;
+          return invs[0]!;
+        }
+
+        case "mugetsu": {
+          const mgs = legal.filter((a): a is Extract<Action, { type: "useMugetsu" }> => a.type === "useMugetsu");
+          if (mgs.length === 0) return first("doneMugetsu")!;
+          return mgs[0]!;
         }
 
         case "battleRedirect": {

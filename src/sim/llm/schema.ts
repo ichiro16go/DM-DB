@@ -232,15 +232,93 @@ const NULL_STEP: Omit<FlatStep, "op"> = {
   optional: null,
 };
 
-function fromStep(st: Step): FlatStep {
-  const f: FlatStep = { ...NULL_STEP, op: st.op, optional: st.optional ?? null };
+const LLM_STEP_OP_SET = new Set<string>(STEP_OPS);
+const LLM_ABILITY_KIND_SET = new Set<string>(ABILITY_KINDS);
+const LLM_ZONES = new Set<string>(["battle", "hand", "mana", "graveyard", "shield", "deck"]);
+const LLM_TRIGGERS = new Set<string>(["enter", "attack", "block", "destroyed", "turnStart", "turnEnd"]);
+const LLM_UNTILS = new Set<string>(["endOfTurn", "nextOwnTurn"]);
+
+function isStepLlmSupported(st: Step): boolean {
+  if (!LLM_STEP_OP_SET.has(st.op) || st.abortOnDecline) return false;
   switch (st.op) {
     case "select": {
+      if (!LLM_ZONES.has(st.from.zone) || st.reveal) return false;
+      const x = st.from.filter;
+      if (
+        x &&
+        (x.race !== undefined ||
+          x.notSelf !== undefined ||
+          x.sameCostAs !== undefined ||
+          x.costOverOwnerMana !== undefined ||
+          x.costUnderOwnerMana !== undefined ||
+          x.lowestPower !== undefined ||
+          x.enteredThisTurn !== undefined)
+      )
+        return false;
+      return true;
+    }
+    case "manaFromDeck":
+      return !st.tapped;
+    case "toMana":
+      return !st.tapped;
+    case "mill":
+      return st.player === undefined;
+    case "battle":
+      return st.fighter === undefined;
+    case "power":
+    case "cannotAttack":
+      return LLM_UNTILS.has(st.until);
+    default:
+      return true;
+  }
+}
+
+function isEffectLlmSupported(e: Effect): boolean {
+  return Array.isArray(e) ? e.every(isStepLlmSupported) : e.modes.every((m) => m.every(isStepLlmSupported));
+}
+
+/** True when all abilities fit within the Phase 3b flat LLM schema. */
+export function isLlmSupported(abilities: Ability[]): boolean {
+  for (const a of abilities) {
+    if (!LLM_ABILITY_KIND_SET.has(a.kind)) return false;
+    if (a.kind === "spell" || a.kind === "superBonus") {
+      if (!isEffectLlmSupported(a.effect)) return false;
+    } else if (a.kind === "triggered") {
+      if (
+        !LLM_TRIGGERS.has(a.when) ||
+        a.optional ||
+        a.costOverMana ||
+        a.oppTurnOnly ||
+        a.nonSummonOnly ||
+        a.fromNonHandOnly ||
+        a.includeNonCreature ||
+        a.triggerRace ||
+        a.summonOnly ||
+        a.oncePerTurn ||
+        a.oncePerGame ||
+        a.condition ||
+        a.conditionRace ||
+        a.conditionCiv ||
+        a.conditionCount !== undefined
+      )
+        return false;
+      if (!isEffectLlmSupported(a.effect)) return false;
+    }
+  }
+  return true;
+}
+
+function fromStep(st: Step): FlatStep {
+  if (!LLM_STEP_OP_SET.has(st.op)) throw new ConversionError(`Phase 3b スキーマ未対応の step op: ${st.op}`);
+  const f: FlatStep = { ...NULL_STEP, op: st.op as FlatStep["op"], optional: st.optional ?? null };
+  switch (st.op) {
+    case "select": {
+      if (!LLM_ZONES.has(st.from.zone)) throw new ConversionError(`Phase 3b スキーマ未対応の zone: ${st.from.zone}`);
       const x = st.from.filter ?? {};
       return {
         ...f,
         as: st.as,
-        zone: st.from.zone,
+        zone: st.from.zone as FlatStep["zone"],
         owner: st.from.owner,
         cardType: x.type ?? null,
         maxPower: x.maxPower ?? null,
@@ -263,11 +341,23 @@ function fromStep(st: Step): FlatStep {
     case "discard":
       return { ...f, player: st.player, n: st.n, random: st.random };
     case "power":
-      return { ...f, target: st.target, plus: st.plus, until: st.until };
+      if (!LLM_UNTILS.has(st.until)) throw new ConversionError(`Phase 3b スキーマ未対応の until: ${st.until}`);
+      return { ...f, target: st.target, plus: st.plus, until: st.until as FlatStep["until"] };
     case "cannotAttack":
-      return { ...f, target: st.target, until: st.until, alsoBlock: st.alsoBlock ?? null };
-    default:
+      if (!LLM_UNTILS.has(st.until)) throw new ConversionError(`Phase 3b スキーマ未対応の until: ${st.until}`);
+      return { ...f, target: st.target, until: st.until as FlatStep["until"], alsoBlock: st.alsoBlock ?? null };
+    case "destroy":
+    case "toHand":
+    case "tap":
+    case "untap":
+    case "toMana":
+    case "toGraveyard":
+    case "toDeckBottom":
+    case "toShield":
+    case "battle":
       return { ...f, target: st.target };
+    default:
+      throw new ConversionError(`Phase 3b スキーマ未対応の step op: ${st.op}`);
   }
 }
 
@@ -286,7 +376,8 @@ const NULL_ABILITY: Omit<FlatAbility, "kind"> = {
 export function toOutputShape(abilities: Ability[], unsupported: string[] = []): Conversion {
   return {
     abilities: abilities.map((a): FlatAbility => {
-      const base = { ...NULL_ABILITY, kind: a.kind };
+      if (!LLM_ABILITY_KIND_SET.has(a.kind)) throw new ConversionError(`Phase 3b スキーマ未対応の ability kind: ${a.kind}`);
+      const base: FlatAbility = { ...NULL_ABILITY, kind: a.kind as FlatAbility["kind"] };
       const eff = (e: Effect) =>
         Array.isArray(e) ? { steps: e.map(fromStep) } : { chooseModes: e.chooseModes, repeat: !!e.repeat, modes: e.modes.map((m) => m.map(fromStep)) };
       switch (a.kind) {
@@ -294,7 +385,8 @@ export function toOutputShape(abilities: Ability[], unsupported: string[] = []):
         case "superBonus":
           return { ...base, ...eff(a.effect) };
         case "triggered":
-          return { ...base, when: a.when, ...eff(a.effect) };
+          if (!LLM_TRIGGERS.has(a.when)) throw new ConversionError(`Phase 3b スキーマ未対応の trigger: ${a.when}`);
+          return { ...base, when: a.when as FlatAbility["when"], ...eff(a.effect) };
         case "breaker":
           return { ...base, shields: a.shields === "all" ? -1 : a.shields };
         case "powerAttacker":
@@ -347,9 +439,10 @@ function canonEffect(e: Effect): Effect {
       if (st.op === "select") {
         map.set(st.as, `v${map.size + 1}`);
         s.as = map.get(st.as);
-        // in the battle zone everything is a creature: 「クリーチャー」 adds nothing
-        if (st.from.zone === "battle" && st.from.filter?.type === "creature") {
-          const { type: _t, ...rest } = st.from.filter;
+        // in the battle zone everything is a creature: 「クリーチャー」 adds nothing; empty filter {} also adds nothing
+        if (st.from.filter) {
+          const rest = { ...st.from.filter };
+          if (st.from.zone === "battle" && rest.type === "creature") delete rest.type;
           s.from = Object.keys(rest).length ? { ...st.from, filter: rest } : { zone: st.from.zone, owner: st.from.owner };
         }
       } else if ("target" in st && st.target !== "self") s.target = map.get(st.target) ?? st.target;

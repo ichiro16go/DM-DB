@@ -15,6 +15,7 @@ export const PHASE_LABEL: Record<Phase, string> = {
   main: "メイン",
   attack: "攻撃",
   revChange: "革命チェンジ",
+  invasion: "侵略選択",
   ddd: "D・D・D選択",
   counter: "鬼エンド宣言",
   block: "ブロック選択",
@@ -24,6 +25,7 @@ export const PHASE_LABEL: Record<Phase, string> = {
   sBack: "S・バック選択",
   leaveSave: "身代わり破壊選択",
   evoBase: "進化元選択",
+  mugetsu: "無月の門",
   trigger: "S・トリガー",
   effect: "効果解決",
   over: "決着",
@@ -83,30 +85,45 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
       return "マナチャージしない";
     case "summon": {
       const c = cardOf(s, a.iid);
-      const effCost = effectiveCreaturePayment(s, s.active, c).cost;
+      const effCost = effectiveCreaturePayment(s, s.active, c, { bad: a.bad, sacrifices: a.sacrifices }).cost;
       const costText = effCost !== c.cost ? `コスト${effCost}←${c.cost}` : `コスト${c.cost}`;
+      const tags: string[] = [];
+      if (a.bad) tags.push("B・A・D");
+      if (a.sacrifices?.length) tags.push(`ササゲール×${a.sacrifices.length}`);
+      const tagStr = tags.length ? `[${tags.join("/")}] ` : "";
       return a.on !== undefined
-        ? `進化召喚 ${nameOf(s, a.iid)}（${nameOf(s, a.on)}の上・${costText}）`
-        : `召喚 ${nameOf(s, a.iid)}（${costText}）`;
+        ? `${tagStr}進化召喚 ${nameOf(s, a.iid)}（${nameOf(s, a.on)}の上・${costText}）`
+        : `${tagStr}召喚 ${nameOf(s, a.iid)}（${costText}）`;
     }
     case "summonFromMana": {
       const c = cardOf(s, a.iid);
       const effCost = effectiveCreaturePayment(s, s.active, c).cost;
       const costText = effCost !== c.cost ? `コスト${effCost}←${c.cost}` : `コスト${c.cost}`;
-      return a.on !== undefined
-        ? `マナ進化召喚 ${nameOf(s, a.iid)}（${nameOf(s, a.on)}の上・${costText}）`
-        : `マナ召喚 ${nameOf(s, a.iid)}（${costText}）`;
+      return a.on !== undefined ? `マナ進化召喚 ${nameOf(s, a.iid)}（${nameOf(s, a.on)}の上・${costText}）` : `マナ召喚 ${nameOf(s, a.iid)}（${costText}）`;
+    }
+    case "summonFromHyperspatial": {
+      const c = cardOf(s, a.iid);
+      const effCost = effectiveCreaturePayment(s, s.active, c).cost;
+      return `超次元召喚 ${nameOf(s, a.iid)}（コスト${effCost}）`;
+    }
+    case "pandoraShift": {
+      return `パンドラ・シフト ${nameOf(s, a.iid)}（超次元へ）`;
     }
     case "cast": {
       const c = cardOf(s, a.iid);
       const sf = spellFaceOf(c);
-      const effCost = sf ? effectiveSpellPayment(s, s.active, sf).cost : c.cost;
-      return `呪文 《${sf ? sf.name : c.name}》（コスト${effCost}）`;
+      const effCost = sf ? effectiveSpellPayment(s, s.active, sf, { bads: a.bads }).cost : c.cost;
+      return `${a.bads ? "[B・A・D・S] " : ""}呪文 《${sf ? sf.name : c.name}》（コスト${effCost}）`;
     }
     case "playCastle": {
       const c = cardOf(s, a.iid);
       const effCost = effectiveCastlePayment(s, s.active, c).cost;
       return `G城 ${nameOf(s, a.iid)}（コスト${effCost}）`;
+    }
+    case "playElement": {
+      const c = cardOf(s, a.iid);
+      const effCost = effectiveCastlePayment(s, s.active, c).cost;
+      return `${c.type === "field" ? "フィールド" : "タマシード"} ${nameOf(s, a.iid)}（コスト${effCost}）`;
     }
     case "endMain":
       return "メインフェイズ終了";
@@ -118,10 +135,12 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
       return `革命チェンジ ${nameOf(s, a.iid)}`;
     case "noRevChange":
       return "革命チェンジしない";
+    case "invade":
+      return `侵略 ${nameOf(s, a.iid)}`;
+    case "doneInvasion":
+      return "侵略しない";
     case "useDdd":
-      return a.on !== undefined
-        ? `D・D・D 進化 ${nameOf(s, a.iid)}（${nameOf(s, a.on)}の上）`
-        : `D・D・D ${nameOf(s, a.iid)}`;
+      return a.on !== undefined ? `D・D・D 進化 ${nameOf(s, a.iid)}（${nameOf(s, a.on)}の上）` : `D・D・D ${nameOf(s, a.iid)}`;
     case "doneDdd":
       return "D・D・Dを使わない";
     case "useCounter":
@@ -159,6 +178,10 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
       const pe = s.pendingEvos[0];
       return pe ? `進化せずに出す ${nameOf(s, pe.iid)}` : "進化せずに出す";
     }
+    case "useMugetsu":
+      return `無月の門で召喚 ${nameOf(s, a.iid)}`;
+    case "doneMugetsu":
+      return "無月の門を使わない";
     case "useTrigger": {
       const c = cardOf(s, a.iid);
       if (a.as === "spell" && c.spellFace) return `S・トリガー（呪文） 《${c.spellFace.name}》`;
@@ -245,6 +268,7 @@ function describePickPrompt(s: GameState, pr: Extract<NonNullable<GameState["pro
       hand: "手札",
       mana: "マナゾーン",
       graveyard: "墓地",
+      handOrGrave: "手札または墓地",
       shield: "シールド",
       deck: "山札",
     }[cur.from.zone];
@@ -298,7 +322,9 @@ export function describeCurrentResolution(s: GameState): ResolutionContext | nul
           ? describeOptionalStep(s, pr.what)
           : pr.type === "mode"
             ? `実行するモードを選んでください（残り ${pr.left} 回${pr.repeat ? "・重複可" : ""}）`
-            : describePickPrompt(s, pr);
+            : pr.type === "choosePlayer"
+              ? "対象のプレイヤーを選んでください（1: 自分 / 2: 相手）"
+              : describePickPrompt(s, pr);
       return { title, detail, cardText, queueCount: s.queue.length };
     }
     case "revChange": {
@@ -493,6 +519,48 @@ function shortTag(a: Ability): string | null {
       return `バトル肩代`;
     case "oppLimit":
       return `${a.what === "spell" ? "呪文" : "召喚"}${a.max}回制`;
+    case "fieldUnderOnCast":
+      return "新世壊";
+    case "ignoreSpellLocks":
+      return "呪文封無視";
+    case "mugetsu":
+      return a.trigger === "madoguPlay" ? "夢幻無月" : "無月・絶";
+    case "untargetableByOppSpell":
+      return "呪文不可選";
+    case "winOnDeckOut":
+      return "特殊勝利";
+    case "oppManaUntapLimit":
+      return `マナ${a.max}制限`;
+    case "selfCostReduce":
+      return `軽減-${a.amount}`;
+    case "invasion":
+      return `侵略`;
+    case "blockGStrikeWhileAttacking":
+      return `GS封`;
+    case "pandoraShift":
+      return `Pシフト`;
+    case "summonFromHyperspatial":
+      return `超次元召喚`;
+    case "balchuris":
+      return `バルチュリス`;
+    case "sasageru":
+      return `ササゲール${a.amount}`;
+    case "bad":
+      return `BAD${a.amount}`;
+    case "bads":
+      return `BADS${a.amount}`;
+    case "auraSpeedAttacker":
+      return `SA付与`;
+    case "gBreaker":
+      return `GB`;
+    case "oppCannotAttackEnteredTurn":
+      return `召喚酔い強制`;
+    case "rev2ShieldTrigger":
+      return `革命2ST`;
+    case "rev0Static":
+      return `革命0`;
+    case "rev0FreeSummon":
+      return `革命0召喚`;
     case "spell":
       return null;
   }
@@ -598,10 +666,7 @@ export function buildTimeline(record: GameRecord): ReplayStep[] {
         if (trimmed) lines.push(trimmed);
       }
     }
-    const major =
-      index === 0 ||
-      (decision !== null && MAJOR_ACTIONS.has(decision.action.type)) ||
-      events.some((e) => MAJOR_EVENTS.has(e.t));
+    const major = index === 0 || (decision !== null && MAJOR_ACTIONS.has(decision.action.type)) || events.some((e) => MAJOR_EVENTS.has(e.t));
     steps.push({
       index,
       turn: game.state.turn,

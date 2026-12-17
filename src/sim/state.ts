@@ -28,8 +28,10 @@ export interface Creature {
   protectedUntilTurn?: number;
   /** EXライフ: the shield that leaves instead of this creature */
   exShield?: number;
-  /** Cards stacked underneath this creature (evolution / NEO進化 / G-NEO進化) */
+  /** Cards stacked underneath this creature / field (evolution / NEO進化 / G-NEO進化 / 新世壊 / 無月の門) */
   under?: number[];
+  /** Face-down seal cards placed on top of this creature (封印) */
+  seals?: number[];
   /** Hyper mode (Zラッシュ) active while `state.turn < hyperUntilTurn` */
   hyperUntilTurn?: number;
 }
@@ -42,6 +44,8 @@ export interface PlayerState {
   shields: number[]; // index = position (face-down unless listed in faceUpShields)
   faceUpShields: number[]; // G城等、表向きでシールドゾーンにあるカード
   graveyard: number[];
+  /** 超次元ゾーン (パンドラ・シフト等で置かれたカード) */
+  hyperspatial: number[];
   /** a spell being cast (until it finishes resolving) */
   resolving: number[];
   chargesThisTurn: number;
@@ -57,8 +61,10 @@ export interface PendingAbility {
   effect: Effect;
   /** The card that caused an external trigger (e.g. oppEnter creature iid). */
   triggerTarget?: number;
-  /** Once-per-game marker (e.g. 終極宣言). */
-  oncePerGame?: "finalDeclaration";
+  /** Once-per-game marker (e.g. 終極宣言 / 無月の門99). */
+  oncePerGame?: "finalDeclaration" | "mugetsu99";
+  /** After resolving a spell, put it on the bottom of its owner's deck instead of the graveyard. */
+  toDeckBottom?: boolean;
 }
 
 /** The ability being resolved now. */
@@ -78,6 +84,7 @@ export type Prompt =
   | { type: "order"; player: PlayerId; options: number[] } // which of my pending abilities resolves next
   | { type: "optional"; player: PlayerId; what: string } // 「〜してもよい」
   | { type: "mode"; player: PlayerId; options: number; left: number; repeat: boolean }
+  | { type: "choosePlayer"; player: PlayerId; what: string } // mode 0 = self, mode 1 = opponent
   | {
       type: "pick";
       player: PlayerId;
@@ -98,20 +105,23 @@ export type Continuation =
   | { k: "afterAttack" }
   | { k: "blockedBattle"; blocker: number }
   | { k: "triggerStep" }
+  | { k: "mugetsuCheck"; player: PlayerId; trigger: "madoguPlay" | "eachTurnEnd" }
   | { k: "nextTurn" };
 
 /** A temporary change (「このターン、パワー+N」「攻撃できない」). Removed when it expires or the creature leaves. */
 export interface Modifier {
   iid: number;
-  kind: "power" | "cannotAttack" | "cannotBlock" | "speedAttacker" | "skipUntap";
+  kind:
+    "power" | "cannotAttack" | "cannotBlock" | "speedAttacker" | "skipUntap" | "untargetableByOppSpell" | "destroyAtEndOfTurn" | "gBreaker" | "ignoreAbilities";
   plus?: number;
   /** expires at the end of `turn` (endOfTurn) or at the start of `turn` (nextOwnTurn) */
   expires: { turn: number; at: "end" | "start" };
 }
-/** A temporary player-level restriction (e.g. ジャミング・チャフ: cannot cast spells). */
+/** A temporary player-level restriction (e.g. ジャミング・チャフ / すべて見えているぞ！ / ライバック). */
 export interface PlayerLock {
   player: PlayerId;
-  kind: "cannotCastSpells";
+  kind: "cannotCastSpells" | "attackBlockLimit" | "cannotLose";
+  max?: number;
   expires: { turn: number; at: "end" | "start" };
 }
 /** A temporary summon cost discount (e.g. 鬼寄せの術: next Darkness/Fire creature costs 4 less). */
@@ -152,11 +162,17 @@ export interface PendingEvo {
   emitSummon?: boolean;
   triggerBonus?: Step[] | null;
 }
+/** A pending 無月の門 (夢幻無月の門 / 無月の門・絶) summon window. */
+export interface PendingMugetsu {
+  player: PlayerId;
+  trigger: "madoguPlay" | "eachTurnEnd";
+  used: number[];
+}
 export type { Until };
 
 /**
  * charge / main / attack / breakShield: the active player decides.
- * block / save / trigger / counter / sBack / leaveSave / revChange / battleRedirect / evoBase: `state.decider` decides.
+ * block / save / trigger / counter / sBack / leaveSave / revChange / battleRedirect / evoBase / mugetsu: `state.decider` decides.
  * effect: whoever the current prompt asks (resolving spells and triggered abilities).
  */
 export type Phase =
@@ -164,6 +180,7 @@ export type Phase =
   | "main"
   | "attack"
   | "revChange"
+  | "invasion"
   | "ddd"
   | "counter"
   | "block"
@@ -173,10 +190,11 @@ export type Phase =
   | "sBack"
   | "leaveSave"
   | "evoBase"
+  | "mugetsu"
   | "trigger"
   | "effect"
   | "over";
-export type EndReason = "directAttack" | "deckOut" | "turnLimit" | "loopLimit";
+export type EndReason = "directAttack" | "deckOut" | "specialWin" | "turnLimit" | "loopLimit";
 
 export interface GameState {
   config: SimConfig;
@@ -197,7 +215,11 @@ export interface GameState {
     /** whether 鬼エンド (a player at 0 shields) was already met at attack declaration */
     oniEndAtDeclare: boolean;
     /** attack-declaration hand steps that run immediately on declaration before attack triggers resolve */
-    declareSteps: ("revChange" | "ddd")[];
+    declareSteps: ("revChange" | "invasion" | "ddd")[];
+    /** card iids already invaded during this attack */
+    invasionUsed?: number[];
+    /** バルチュリス iids in attacker's hand at 2nd attack declaration */
+    balchurisHand?: number[];
   } | null;
   /** set while the attacking player chooses which shield(s) to break; `broken` = shields broken by this attack so far */
   pendingBreak: { attacker: number; remaining: number; broken: number[]; saving?: number } | null;
@@ -215,15 +237,30 @@ export interface GameState {
   pendingLeaveSaves: PendingLeaveSave[];
   pendingBattle: PendingBattle | null;
   pendingEvos: PendingEvo[];
-  /** whether each player's graveyard has already received a card this turn (for 「各ターンはじめて、相手の墓地に置かれた時」) */
+  pendingMugetsu: PendingMugetsu | null;
+  /** Queued extra turns (FIFO: next extra turn's active player) */
+  extraTurnQueue: PlayerId[];
+  /** True while the current turn is an extra turn */
+  inExtraTurn: boolean;
+  /** whether each player's graveyard has already received/lost a card this turn */
   graveAddedThisTurn: [boolean, boolean];
-  /** per-turn counts for 「各ターンN回まで」 limits (一音の妖精 / クリン・ラビィ等) */
+  graveLeftThisTurn: [boolean, boolean];
+  /** shields broken for each player this turn (for c0br4 etc.) */
+  shieldsBrokenThisTurn: [number, number];
+  /** iids whose oncePerTurn trigger has already fired this turn */
+  oncePerTurnTriggered: number[];
+  /** whether each player has put 龍装者 バルチュリス onto the battlefield this turn */
+  balchurisEnteredThisTurn: [boolean, boolean];
+  /** per-turn counts for 「各ターンN回まで」 limits (一音の妖精 / クリン・ラビィ / すべて見えているぞ！ / バルチュリス等) */
   spellsCastThisTurn: [number, number];
   creaturesEnteredThisTurn: [number, number];
+  attacksThisTurn: [number, number];
+  blocksThisTurn: [number, number];
   /** iids of `manaSummonOnce` creatures whose once-per-turn mana summon has been used this turn */
   manaSummonUsedThisTurn: number[];
-  /** whether each player has used 終極宣言 in this game */
+  /** whether each player has used once-per-game abilities */
   finalDeclarationUsed: [boolean, boolean];
+  mugetsu99Used: [boolean, boolean];
   /** abilities resolved since the last player action (loop guard) */
   chain: number;
   /** whether any creature attacked during the current turn */
@@ -235,6 +272,10 @@ export interface GameState {
 
 export const cardOf = (s: GameState, iid: number): SimCard => s.instances[iid]!.card;
 
+export const isSealed = (c: Creature): boolean => !!(c.seals && c.seals.length > 0);
+export const isCreatureOnBoard = (s: GameState, c: Creature): boolean => cardOf(s, c.iid).type === "creature" && !isSealed(c);
+export const isElementActive = (c: Creature): boolean => !isSealed(c);
+
 /** True when battle-zone creature `c` currently has its hyper mode unlocked (Zラッシュ etc.). */
 export const isHyper = (s: GameState, c: Creature): boolean =>
   c.hyperUntilTurn !== undefined && c.hyperUntilTurn > s.turn && cardOf(s, c.iid).hyperFace !== undefined;
@@ -245,6 +286,8 @@ export const isHyper = (s: GameState, c: Creature): boolean =>
  */
 export function activeCard(s: GameState, iid: number): SimCard {
   const base = cardOf(s, iid);
+  const ignored = s.modifiers.some((m) => m.iid === iid && m.kind === "ignoreAbilities");
+  if (ignored) return { ...base, abilities: [] };
   if (!base.hyperFace) return base;
   const owner = s.instances[iid]!.owner;
   const c = s.players[owner].battle.find((x) => x.iid === iid);
@@ -261,10 +304,15 @@ function clonePlayer(p: PlayerState): PlayerState {
     deck: p.deck.slice(),
     hand: p.hand.slice(),
     mana: p.mana.map((m) => ({ iid: m.iid, tapped: m.tapped })),
-    battle: p.battle.map((c) => ({ ...c, ...(c.under ? { under: c.under.slice() } : {}) })),
+    battle: p.battle.map((c) => ({
+      ...c,
+      ...(c.under ? { under: c.under.slice() } : {}),
+      ...(c.seals ? { seals: c.seals.slice() } : {}),
+    })),
     shields: p.shields.slice(),
     faceUpShields: p.faceUpShields.slice(),
     graveyard: p.graveyard.slice(),
+    hyperspatial: p.hyperspatial.slice(),
     resolving: p.resolving.slice(),
     chargesThisTurn: p.chargesThisTurn,
   };
@@ -292,6 +340,8 @@ function clonePrompt(pr: Prompt): Prompt {
       return { type: "optional", player: pr.player, what: pr.what };
     case "mode":
       return { type: "mode", player: pr.player, options: pr.options, left: pr.left, repeat: pr.repeat };
+    case "choosePlayer":
+      return { type: "choosePlayer", player: pr.player, what: pr.what };
     case "pick":
       return {
         type: "pick",
@@ -327,6 +377,8 @@ export const cloneState = (s: GameState): GameState => ({
         handAtDeclare: [s.pendingAttack.handAtDeclare[0].slice(), s.pendingAttack.handAtDeclare[1].slice()],
         oniEndAtDeclare: s.pendingAttack.oniEndAtDeclare,
         declareSteps: s.pendingAttack.declareSteps.slice(),
+        ...(s.pendingAttack.invasionUsed ? { invasionUsed: s.pendingAttack.invasionUsed.slice() } : {}),
+        ...(s.pendingAttack.balchurisHand ? { balchurisHand: s.pendingAttack.balchurisHand.slice() } : {}),
       }
     : null,
   pendingBreak: s.pendingBreak ? { ...s.pendingBreak, broken: s.pendingBreak.broken.slice() } : null,
@@ -342,11 +394,21 @@ export const cloneState = (s: GameState): GameState => ({
   pendingLeaveSaves: s.pendingLeaveSaves.map((ls) => ({ ...ls })),
   pendingBattle: s.pendingBattle ? { ...s.pendingBattle, candidates: s.pendingBattle.candidates.slice() } : null,
   pendingEvos: s.pendingEvos.map((pe) => ({ ...pe })),
+  pendingMugetsu: s.pendingMugetsu ? { ...s.pendingMugetsu, used: s.pendingMugetsu.used.slice() } : null,
+  extraTurnQueue: s.extraTurnQueue.slice(),
+  inExtraTurn: s.inExtraTurn,
   graveAddedThisTurn: [s.graveAddedThisTurn[0], s.graveAddedThisTurn[1]],
+  graveLeftThisTurn: [s.graveLeftThisTurn[0], s.graveLeftThisTurn[1]],
+  shieldsBrokenThisTurn: [s.shieldsBrokenThisTurn[0], s.shieldsBrokenThisTurn[1]],
+  oncePerTurnTriggered: s.oncePerTurnTriggered.slice(),
+  balchurisEnteredThisTurn: [s.balchurisEnteredThisTurn[0], s.balchurisEnteredThisTurn[1]],
   spellsCastThisTurn: [s.spellsCastThisTurn[0], s.spellsCastThisTurn[1]],
   creaturesEnteredThisTurn: [s.creaturesEnteredThisTurn[0], s.creaturesEnteredThisTurn[1]],
+  attacksThisTurn: [s.attacksThisTurn[0], s.attacksThisTurn[1]],
+  blocksThisTurn: [s.blocksThisTurn[0], s.blocksThisTurn[1]],
   manaSummonUsedThisTurn: s.manaSummonUsedThisTurn.slice(),
   finalDeclarationUsed: [s.finalDeclarationUsed[0], s.finalDeclarationUsed[1]],
+  mugetsu99Used: [s.mugetsu99Used[0], s.mugetsu99Used[1]],
   chain: s.chain,
   attackedThisTurn: s.attackedThisTurn,
   nextAbilityId: s.nextAbilityId,
@@ -359,7 +421,8 @@ export const cardCount = (p: PlayerState) =>
   p.deck.length +
   p.hand.length +
   p.mana.length +
-  p.battle.reduce((sum, c) => sum + 1 + (c.under?.length ?? 0), 0) +
+  p.battle.reduce((sum, c) => sum + 1 + (c.under?.length ?? 0) + (c.seals?.length ?? 0), 0) +
   p.shields.length +
   p.graveyard.length +
+  p.hyperspatial.length +
   p.resolving.length;

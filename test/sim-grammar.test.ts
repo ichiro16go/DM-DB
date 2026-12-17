@@ -377,6 +377,7 @@ describe.skipIf(!existsSync(DEFAULT_DB_PATH))("the full card DB", () => {
           const tag = TAG[st.op];
           if (!tag) return [];
           if ("target" in st && !oppVars.has(st.target)) return [];
+          if (st.op === "discard" && st.player !== "opponent") return [];
           return [tag];
         }),
       );

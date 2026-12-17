@@ -339,7 +339,7 @@ describe.skipIf(!hasDb)("青緑ジャイアント simulator support", () => {
     s.instances[p1Atk]!.card = vanilla("p1a", ["火"], 4, 5000);
     p1.battle.push({ iid: p1Atk, tapped: false, enteredTurn: 0 });
     // Finish p0 breakShield then attack from p1
-    while (s.phase === "breakShield") g.step({ type: "breakShield", index: 0 });
+    while (g.state.phase === "breakShield") g.step({ type: "breakShield", index: 0 });
     s.active = 1;
     s.decider = 1;
     s.phase = "attack";
@@ -398,7 +398,7 @@ describe.skipIf(!hasDb)("青緑ジャイアント simulator support", () => {
     expect(effectiveCreaturePayment(s, 0, yukimura).cost).toBe(0);
     g.step(yActs[0]!);
     // Enter trigger: up to 3 creatures mana→hand (skip/pick), up to 3 hand→mana tapped (skip)
-    while (s.phase === "effect") {
+    while (g.state.phase === "effect") {
       const done = legalActions(s).find((a) => a.type === "donePicking");
       g.step(done ?? legalActions(s)[0]!);
     }
@@ -550,10 +550,7 @@ describe.skipIf(!hasDb)("青緑ジャイアント simulator support", () => {
     }
     // Hyper ダグラジャパニカン on board, 4 mana (including cost-2 一音の妖精), tapped 3000 opp creature
     p0.battle.push({ iid: dIid, tapped: false, enteredTurn: 0, hyperUntilTurn: s.turn + 2 });
-    p0.mana = [
-      { iid: iIid, tapped: false },
-      ...p0.deck.splice(0, 3).map((iid) => ({ iid, tapped: false })),
-    ];
+    p0.mana = [{ iid: iIid, tapped: false }, ...p0.deck.splice(0, 3).map((iid) => ({ iid, tapped: false }))];
     const oppC = p1.deck.pop()!;
     p1.battle.push({ iid: oppC, tapped: true, enteredTurn: 0 });
     s.phase = "attack";
@@ -564,10 +561,7 @@ describe.skipIf(!hasDb)("青緑ジャイアント simulator support", () => {
     g.step({ type: "pick", iid: iIid });
     // MUST enter evoBase phase so player can NEO-evolve 一音の妖精 onto ダグラジャパニカン (or decline)!
     expect(s.phase).toBe("evoBase");
-    expect(legalActions(s)).toEqual([
-      { type: "pickEvoBase", on: dIid },
-      { type: "noEvoBase" },
-    ]);
+    expect(legalActions(s)).toEqual([{ type: "pickEvoBase", on: dIid }, { type: "noEvoBase" }]);
     g.step({ type: "pickEvoBase", on: dIid });
 
     const evolved = p0.battle.find((c) => c.iid === iIid);

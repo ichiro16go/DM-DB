@@ -4,7 +4,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { parseCardText } from "../src/sim/effects/grammar.js";
 import { buildReport } from "../src/sim/llm/pilot.js";
 import { cardPrompt, systemPrompt, toOutputShape } from "../src/sim/llm/prompt.js";
-import { checkAbilities, ConversionSchema, sameAbilities, toAbilities } from "../src/sim/llm/schema.js";
+import { checkAbilities, ConversionSchema, isLlmSupported, sameAbilities, toAbilities } from "../src/sim/llm/schema.js";
 import { DEFAULT_DB_PATH } from "../src/lib/raw.js";
 import { openDb, SearchEngine } from "../src/search/engine.js";
 import type { Ability } from "../src/sim/abilities.js";
@@ -101,7 +101,7 @@ describe("Phase 3b schema (no API calls)", () => {
           if (!f || c.faces.length !== 1) continue;
           const spell = f.type === "呪文";
           const g = parseCardText(f.abilities, spell);
-          if (g.unsupported.length) continue;
+          if (g.unsupported.length || !isLlmSupported(g.abilities)) continue;
           n++;
           if (!sameAbilities(roundTrip(g.abilities), g.abilities)) bad.push(c.name);
         }

@@ -204,7 +204,12 @@ describe.skipIf(!hasDb)("赤黒邪王門 simulator support", () => {
     // Light creature does NOT get Darkness/Fire aura!
     expect(effectiveHas(s, lIid, "speedAttacker")).toBe(false);
     // Sick ジャドク丸 can attack immediately thanks to VSジャオウガ's SA aura
-    expect(attackTargets(s, p0.battle.find((c) => c.iid === jIid)!)).toContain("player");
+    expect(
+      attackTargets(
+        s,
+        p0.battle.find((c) => c.iid === jIid)!,
+      ),
+    ).toContain("player");
   });
 
   it("ゲドウ大権現: S・バック from self shield pickup, anti-cheat on opp non-summon, and 鬼エンド Blocker+Slayer", () => {
@@ -419,7 +424,7 @@ describe.skipIf(!hasDb)("赤黒邪王門 simulator support", () => {
     g.step({ type: "useCounter", iid: jIid });
 
     // Choose bigIid from milled 4 (auto or pick), then choose atkIid to battle
-    while (s.phase === "effect") {
+    while (g.state.phase === "effect") {
       const acts = legalActions(s);
       const pickBig = acts.find((a) => a.type === "pick" && a.iid === bigIid);
       const pickAtk = acts.find((a) => a.type === "pick" && a.iid === atkIid);

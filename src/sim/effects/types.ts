@@ -7,12 +7,18 @@ import type { Civ } from "../cards.js";
 
 export type Trigger =
   | "enter"
+  | "ownEnter"
   | "oppEnter"
+  | "ownSpellCast"
+  | "toGraveyard"
+  | "toHyperspatial"
+  | "ownGraveLeft"
   | "attack"
   | "attackEnd"
   | "block"
   | "destroyed"
   | "shieldAdded"
+  | "exLifeLeft"
   | "oppGraveAdded"
   | "turnStart"
   | "turnEnd"
@@ -20,12 +26,21 @@ export type Trigger =
   | "oppTurnEnd";
 
 /** Condition evaluated when a triggered ability would trigger. */
-export type Condition = "oppNoTappedCreatures" | "moreShieldsThanOpp" | "noAttackThisTurn" | "oniEnd" | "hasOtherRace";
+export type Condition =
+  | "oppNoTappedCreatures"
+  | "moreShieldsThanOpp"
+  | "noAttackThisTurn"
+  | "oniEnd"
+  | "hasOtherRace"
+  | "fieldUnderAtLeast4"
+  | "manaCivCount"
+  | "ownShieldsBrokenLessThan2"
+  | "selfTappedAndNotExtraTurn";
 
 /** A sequence of steps, or "choose N of these modes" (modes may repeat when `repeat`). */
 export type Effect = Step[] | { chooseModes: number; repeat?: boolean; modes: Step[][] };
 
-export type Zone = "battle" | "hand" | "mana" | "graveyard" | "shield" | "deck";
+export type Zone = "battle" | "hand" | "mana" | "graveyard" | "handOrGrave" | "shield" | "deck";
 
 export interface Selector {
   zone: Zone;
@@ -48,6 +63,8 @@ export interface Selector {
     costUnderOwnerMana?: boolean;
     /** Keep only battle-zone creatures tied for the lowest current power among matches. */
     lowestPower?: boolean;
+    /** Only battle-zone creatures that entered the battle zone this turn. */
+    enteredThisTurn?: boolean;
   };
 }
 
@@ -82,9 +99,24 @@ export type Step = (
       millFirst?: boolean;
     }
   | { op: "mekraid"; as: Ref; race: string; maxCost: number }
-  | { op: "toBattle"; target: Ref; tapped?: boolean }
+  | { op: "toBattle"; target: Ref; tapped?: boolean; asSummon?: boolean }
   | { op: "toMana"; target: Ref; tapped?: boolean }
   | { op: "destroy" | "toHand" | "tap" | "untap" | "toGraveyard" | "toDeckBottom" | "toShield"; target: Ref }
+  | { op: "castFree"; target: Ref; toDeckBottom?: boolean }
+  | { op: "castIfSpell"; target: Ref }
+  | { op: "shuffleGraveToDeck"; player: "self" | "opponent" | "choose" }
+  | { op: "extraTurn" }
+  | { op: "skipTurn" }
+  | { op: "seal"; target: Ref; n: number }
+  | { op: "destroyTop"; target: Ref }
+  | { op: "oppSacrificeOrBreak"; target: Ref; shields: number }
+  | { op: "untargetableByOppSpell"; target: Ref; until: Until }
+  | { op: "destroyAtEndOfTurn"; target: Ref }
+  | { op: "copyCipIfRace"; target: Ref; races: string[] }
+  | { op: "gBreaker"; target: Ref; until: Until }
+  | { op: "ignoreAbilities"; target: Ref; until: Until }
+  | { op: "ifCiv"; ref: Ref; civs: Civ[] }
+  | { op: "cannotLose"; until: Until }
   | { op: "draw" | "shieldFromDeck"; n: number }
   | { op: "manaFromDeck"; n: number; tapped?: boolean }
   | { op: "drawEqualHand" }
@@ -98,6 +130,7 @@ export type Step = (
   | { op: "cannotAttack"; target: Ref; until: Until; alsoBlock?: boolean }
   | { op: "skipUntap"; target: Ref; until: Until }
   | { op: "lockSpells"; player: "opponent" | "self"; until: Until }
+  | { op: "lockAttackBlock"; player: "opponent" | "self"; max: number; until: Until }
   | { op: "costDiscount"; amount: number; civs?: Civ[]; until: Until; once: true }
 ) & {
   /** ask the controller first (「〜してもよい」) */
@@ -106,7 +139,7 @@ export type Step = (
   abortOnDecline?: boolean;
 };
 
-/** endOfTurn: until the end of this turn; nextOwnTurn: until the start of the controller's next turn */
-export type Until = "endOfTurn" | "nextOwnTurn";
+/** endOfTurn: until the end of this turn; nextOwnTurn: until the start of the controller's next turn; nextOppTurn: until the start of the opponent's next turn */
+export type Until = "endOfTurn" | "nextOwnTurn" | "nextOppTurn";
 
 export type StepOp = Step["op"];
