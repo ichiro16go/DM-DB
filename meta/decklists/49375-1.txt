@@ -1,0 +1,26 @@
+# event: 49375
+# placement: 1
+# archetype: リースバイク
+# meta-archetype: リースバイク
+# player: マサイ
+# format: original
+# rank: 優勝
+# date: 2026-12-08
+# event-name: からたちCS inカードショップはっち
+# source: https://supersolenoid.jp/blog-entry-49375.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261206zit-43qqq-1.jpg
+# status: complete
+# transcribed: claude 2026-12-14
+# note: ミクセルは名前の頭が読めず部分名(meta check --fix で補完)
+4 神判のカルマ コットン / ジャッジ・水晶チャージャー
+4 世界のY チャクラ・デル・フィン
+4 PP-「P」
+4 轟腕のR ダグラジャパニカン
+4 ハンプティ・ルピア
+4 ピザスターのアンティハムト
+4 キユリのASMラジオ
+4 轟く邪道 レッドゾーン
+3 カンゴク入道
+2 奇石 ミクセル / ジャミング・チャフ
+2 キャディ・ビートル
+1 単騎連射 マグナム

@@ -1,0 +1,28 @@
+# event: 49435
+# placement: 2
+# archetype: 4C生徒会組
+# meta-archetype: アナカラー系生徒会組
+# player: しーな。
+# format: original
+# rank: 2位
+# date: 2026-12-12
+# event-name: 【オリジナル】彩強CS in ゴエロコ【最大2.4倍】
+# source: https://supersolenoid.jp/blog-entry-49435.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261212kad-17qqq-2.jpg
+# status: complete
+# transcribed: claude 2026-12-14
+# note: 名前の末尾が隠れたカードは見えた部分まで(meta check --fix で補完)。流星のガイアッシュ・カイザーは絵柄違い4種を合計
+1 神聖龍 エモーショナル・ハードコア
+4 流星アーシュ＜私が主役⁉＞
+2 天革の騎令嬢 ミラクルステラ
+3 熊田すず＜わらわは天才！＞
+4 深淵の逆転撃
+1 悪魔龍 ダークマスターズ
+4 我竜塔第七層 ハッスル・キャッスル
+4 地封院ギャイ＜まかしとき！＞
+1 「修羅」の頂 VAN・ベートーベン
+4 青寂の精霊龍 カーネル
+2 切札混成 光隼 蒼斬丸
+3 烈しき切札 ドギラゴン逆
+4 流星のガイアッシュ・カイザー
+3 邪幽 ジャヴェール / 「ヤベーのを見たいか？」

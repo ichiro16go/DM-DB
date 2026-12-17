@@ -232,88 +232,73 @@ const NULL_STEP: Omit<FlatStep, "op"> = {
   optional: null,
 };
 
-const LLM_STEP_OP_SET = new Set<string>(STEP_OPS);
-const LLM_ABILITY_KIND_SET = new Set<string>(ABILITY_KINDS);
+const LLM_OPS = new Set<string>(STEP_OPS);
+const LLM_KINDS = new Set<string>(ABILITY_KINDS);
 const LLM_ZONES = new Set<string>(["battle", "hand", "mana", "graveyard", "shield", "deck"]);
 const LLM_TRIGGERS = new Set<string>(["enter", "attack", "block", "destroyed", "turnStart", "turnEnd"]);
 const LLM_UNTILS = new Set<string>(["endOfTurn", "nextOwnTurn"]);
+type LlmStep = Extract<Step, { op: (typeof STEP_OPS)[number] }>;
 
-function isStepLlmSupported(st: Step): boolean {
-  if (!LLM_STEP_OP_SET.has(st.op) || st.abortOnDecline) return false;
-  switch (st.op) {
-    case "select": {
-      if (!LLM_ZONES.has(st.from.zone) || st.reveal) return false;
-      const x = st.from.filter;
-      if (
-        x &&
-        (x.race !== undefined ||
-          x.notSelf !== undefined ||
-          x.sameCostAs !== undefined ||
-          x.costOverOwnerMana !== undefined ||
-          x.costUnderOwnerMana !== undefined ||
-          x.lowestPower !== undefined ||
-          x.enteredThisTurn !== undefined)
-      )
-        return false;
-      return true;
-    }
-    case "manaFromDeck":
-      return !st.tapped;
-    case "toMana":
-      return !st.tapped;
-    case "mill":
-      return st.player === undefined;
-    case "battle":
-      return st.fighter === undefined;
-    case "power":
-    case "cannotAttack":
-      return LLM_UNTILS.has(st.until);
-    default:
-      return true;
-  }
+const stepsOf = (e: Effect): Step[] => (Array.isArray(e) ? e : e.modes.flat());
+
+/**
+ * Whether abilities use only what the conversion schema can express. The simulator's DSL grew
+ * past it (lookTop, mekraid, oppEnter …); those cards are read by the grammar only, and
+ * toOutputShape refuses them.
+ */
+export function expressible(abilities: Ability[]): boolean {
+  return abilities.every((a) => {
+    if (!LLM_KINDS.has(a.kind)) return false;
+    if (a.kind === "triggered" && (!LLM_TRIGGERS.has(a.when) || a.optional)) return false;
+    const keys = new Set(["kind", ...(ABILITY_KEYS[a.kind] ?? [])]);
+    if (Object.entries(a).some(([k, v]) => v !== undefined && !keys.has(k))) return false;
+    if (a.kind === "spell" || a.kind === "triggered" || a.kind === "superBonus") return stepsOf(a.effect).every(stepExpressible);
+    return true;
+  });
 }
 
-function isEffectLlmSupported(e: Effect): boolean {
-  return Array.isArray(e) ? e.every(isStepLlmSupported) : e.modes.every((m) => m.every(isStepLlmSupported));
-}
+/** Fields of an ability (beyond kind) that the shape keeps. */
+const ABILITY_KEYS: Record<string, string[]> = {
+  spell: ["effect"],
+  superBonus: ["effect"],
+  triggered: ["when", "optional", "effect"],
+  breaker: ["shields"],
+  powerAttacker: ["plus"],
+  battlePower: ["plus"],
+  cannotAttack: ["target"],
+  destroyedTo: ["zone"],
+};
 
-/** True when all abilities fit within the Phase 3b flat LLM schema. */
-export function isLlmSupported(abilities: Ability[]): boolean {
-  for (const a of abilities) {
-    if (!LLM_ABILITY_KIND_SET.has(a.kind)) return false;
-    if (a.kind === "spell" || a.kind === "superBonus") {
-      if (!isEffectLlmSupported(a.effect)) return false;
-    } else if (a.kind === "triggered") {
-      if (
-        !LLM_TRIGGERS.has(a.when) ||
-        a.optional ||
-        a.costOverMana ||
-        a.oppTurnOnly ||
-        a.nonSummonOnly ||
-        a.fromNonHandOnly ||
-        a.includeNonCreature ||
-        a.triggerRace ||
-        a.summonOnly ||
-        a.oncePerTurn ||
-        a.oncePerGame ||
-        a.condition ||
-        a.conditionRace ||
-        a.conditionCiv ||
-        a.conditionCount !== undefined
-      )
-        return false;
-      if (!isEffectLlmSupported(a.effect)) return false;
-    }
-  }
+/** Fields of a step (beyond op and optional) and of a selector filter that the shape keeps. */
+const FILTER_KEYS = new Set(["type", "maxPower", "minPower", "maxCost", "minCost", "tapped", "civs"]);
+const STEP_KEYS: Record<string, string[]> = {
+  select: ["as", "from", "count", "chooser", "upTo", "random"],
+  draw: ["n"],
+  mill: ["n"],
+  manaFromDeck: ["n"],
+  shieldFromDeck: ["n"],
+  discard: ["player", "n", "random"],
+  power: ["target", "plus", "until"],
+  cannotAttack: ["target", "until", "alsoBlock"],
+};
+
+function stepExpressible(st: Step): boolean {
+  if (!LLM_OPS.has(st.op)) return false;
+  const keys = new Set(["op", "optional", ...(STEP_KEYS[st.op] ?? ["target"])]);
+  if (Object.entries(st).some(([k, v]) => v !== undefined && !keys.has(k))) return false;
+  if (st.op === "select")
+    return LLM_ZONES.has(st.from.zone) && Object.entries(st.from.filter ?? {}).every(([k, v]) => v === undefined || FILTER_KEYS.has(k));
+  if (st.op === "power" || st.op === "cannotAttack") return LLM_UNTILS.has(st.until);
   return true;
 }
 
-function fromStep(st: Step): FlatStep {
-  if (!LLM_STEP_OP_SET.has(st.op)) throw new ConversionError(`Phase 3b スキーマ未対応の step op: ${st.op}`);
-  const f: FlatStep = { ...NULL_STEP, op: st.op as FlatStep["op"], optional: st.optional ?? null };
+function fromStep(step: Step): FlatStep {
+  if (!LLM_OPS.has(step.op)) throw new ConversionError(`変換の形で表せない操作: ${step.op}`);
+  const st = step as LlmStep;
+  const f: FlatStep = { ...NULL_STEP, op: st.op, optional: st.optional ?? null };
   switch (st.op) {
     case "select": {
-      if (!LLM_ZONES.has(st.from.zone)) throw new ConversionError(`Phase 3b スキーマ未対応の zone: ${st.from.zone}`);
+      if (!LLM_ZONES.has(st.from.zone)) throw new ConversionError(`変換の形で表せないゾーン: ${st.from.zone}`);
       const x = st.from.filter ?? {};
       return {
         ...f,
@@ -341,23 +326,13 @@ function fromStep(st: Step): FlatStep {
     case "discard":
       return { ...f, player: st.player, n: st.n, random: st.random };
     case "power":
-      if (!LLM_UNTILS.has(st.until)) throw new ConversionError(`Phase 3b スキーマ未対応の until: ${st.until}`);
+      if (!LLM_UNTILS.has(st.until)) throw new ConversionError(`変換の形で表せない期限: ${st.until}`);
       return { ...f, target: st.target, plus: st.plus, until: st.until as FlatStep["until"] };
     case "cannotAttack":
-      if (!LLM_UNTILS.has(st.until)) throw new ConversionError(`Phase 3b スキーマ未対応の until: ${st.until}`);
+      if (!LLM_UNTILS.has(st.until)) throw new ConversionError(`変換の形で表せない期限: ${st.until}`);
       return { ...f, target: st.target, until: st.until as FlatStep["until"], alsoBlock: st.alsoBlock ?? null };
-    case "destroy":
-    case "toHand":
-    case "tap":
-    case "untap":
-    case "toMana":
-    case "toGraveyard":
-    case "toDeckBottom":
-    case "toShield":
-    case "battle":
-      return { ...f, target: st.target };
     default:
-      throw new ConversionError(`Phase 3b スキーマ未対応の step op: ${st.op}`);
+      return { ...f, target: st.target };
   }
 }
 
@@ -373,10 +348,11 @@ const NULL_ABILITY: Omit<FlatAbility, "kind"> = {
   modes: null,
 };
 
+/** Simulator abilities → the conversion shape (for the prompt's examples). Throws ConversionError for what the shape cannot express (see expressible). */
 export function toOutputShape(abilities: Ability[], unsupported: string[] = []): Conversion {
   return {
     abilities: abilities.map((a): FlatAbility => {
-      if (!LLM_ABILITY_KIND_SET.has(a.kind)) throw new ConversionError(`Phase 3b スキーマ未対応の ability kind: ${a.kind}`);
+      if (!LLM_KINDS.has(a.kind)) throw new ConversionError(`変換の形で表せない能力: ${a.kind}`);
       const base: FlatAbility = { ...NULL_ABILITY, kind: a.kind as FlatAbility["kind"] };
       const eff = (e: Effect) =>
         Array.isArray(e) ? { steps: e.map(fromStep) } : { chooseModes: e.chooseModes, repeat: !!e.repeat, modes: e.modes.map((m) => m.map(fromStep)) };
@@ -385,7 +361,7 @@ export function toOutputShape(abilities: Ability[], unsupported: string[] = []):
         case "superBonus":
           return { ...base, ...eff(a.effect) };
         case "triggered":
-          if (!LLM_TRIGGERS.has(a.when)) throw new ConversionError(`Phase 3b スキーマ未対応の trigger: ${a.when}`);
+          if (!LLM_TRIGGERS.has(a.when)) throw new ConversionError(`変換の形で表せない誘発: ${a.when}`);
           return { ...base, when: a.when as FlatAbility["when"], ...eff(a.effect) };
         case "breaker":
           return { ...base, shields: a.shields === "all" ? -1 : a.shields };

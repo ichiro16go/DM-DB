@@ -1,0 +1,22 @@
+# event: 49444
+# placement: 2
+# archetype: 5Cオボロティガウォック
+# meta-archetype: オボロティガウォック
+# player: おはなぴ
+# format: original
+# rank: 2位
+# date: 2026-12-12
+# event-name: 【学生は500円】【オリジナル】第14回 出張!超DRSKカラー杯inミトロコ
+# source: https://supersolenoid.jp/blog-entry-49444.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261212kad-26qqq-2.jpg
+# status: partial
+# transcribed: claude 2026-12-14
+# note: カードが大きく重なった写真。名前が確かなものだけ書き、残りは ? にした（オボロティガウォック・シャオウガ系が入っているように見える）
+4 月光電人オボロカゲロウ
+4 我竜塔第七層 ハッスル・キャッスル
+3 宇宙妖精エリンギ
+2 斬隠将撃龍ニバイケン
+1 王道の革命 ドギラゴン
+1 切札混成 ドギラダンテ刈
+1 PP-「P」
+? 24

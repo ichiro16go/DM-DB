@@ -1,0 +1,27 @@
+# event: 49435
+# placement: 3
+# archetype: 赤黒邪王門
+# meta-archetype: 赤黒邪王門
+# player: _ケースケ
+# format: original
+# rank: 3位
+# date: 2026-12-12
+# event-name: 【オリジナル】彩強CS in ゴエロコ【最大2.4倍】
+# source: https://supersolenoid.jp/blog-entry-49435.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261212kad-17qqq-3.jpg
+# status: complete
+# transcribed: claude 2026-12-14
+# note: 名前の末尾がアイコンで隠れたカードは見えた部分まで書いた(meta check --fix で補完)
+3 ルピア&カ・ナ・テ
+4 「大蛇」の鬼 ジャドク丸
+1 ギガボルバ
+4 蝕眼のV ヴェノム・ランブル
+4 アーテル・ゴルギーニ
+4 カンゴク入道
+1 単騎連射 マグナム
+2 轟く邪道 レッドゾーン
+2 邪鬼 コオニ-4
+4 鬼寄せの術
+4 鬼ヶ伝双 VSジャオウガ
+3 「涅槃」の鬼 ゲドウ大権現
+4 百鬼の邪王門

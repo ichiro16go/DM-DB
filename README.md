@@ -61,6 +61,39 @@ npm run sim -- --games=100 --seed=1 --deck-a=火 --deck-b=水 --agent-a=greedy -
 - 結果は `data/sim/<日時>/`：集計（`summary.txt`）、1局ごとの日本語の棋譜（`game-0001.txt`）と再現用の記録（`game-0001.json`）
 - ルールの数値は `src/sim/config.ts`、定石の判断の重みは `src/sim/agents/greedy.ts` の `GreedyParams`、カードの評価値の加点は `src/sim/deckgen.ts` の `ABILITY_SCORE`。設計は [docs/sim-design.md](docs/sim-design.md)・[docs/sim-phase2-design.md](docs/sim-phase2-design.md)
 
+### シナジーグラフ（Graph RAG）
+
+```bash
+npm run graph:build                              # カードDBとデッキリストから data/graph.sqlite を作る
+npm run graph -- suggest <カード名> [--civs=火自然] [--sim]   # 合うカードを理由付きで
+npm run graph -- profile <カード名>              # 1枚のカードのつながり
+npm run sim -- --games=200 --learn               # 対戦結果をグラフに学習させる
+```
+
+- カードの文から「参照する種族・能力・カード名」「墓地・呪文などのテーマ（支える／活かす）」を読み取り、大会のデッキリストの同時採用、シミュレーションで一緒に勝った組と合わせて1つのグラフにします
+- 起点カードからの個人化 PageRank で候補を出し、グラフ上の経路を「理由」として返します。MCP では `graph_synergy` / `graph_profile`
+- 設計は [docs/graph-design.md](docs/graph-design.md)
+
+### デッキの改良ループ
+
+```bash
+npm run evolve -- <軸のカード名…> [--games=100] [--rounds=10] [--opponents=火自然,水闇,光水,火闇,光自然] [--learn]
+npm run evolve -- <カード名> --opponents=data/evolve/a/result.json,data/evolve/b/result.json   # 改良済みデッキを仮想敵に
+```
+
+- 軸のカードからシナジーグラフの候補でデッキを組み、仮想敵と `--games` 戦して、1種類（4枚）を入れ替えた案を同じ対戦で比べ、勝率が `--margin`（2ポイント）より上がった入れ替えだけ残します
+- 外す候補は「使われた対戦での勝率」が低いカード、入れる候補はグラフの候補（コストが近いもの）と、ときどきランダムなカード
+- 同じ対戦で選ぶと結果がよく見えるので、最後に初期と最終のデッキを別の対戦（既定 `max(200, 2×games)` 戦）で測り直します。こちらが本当の伸びです
+- 仮想敵は文明名なら自動生成デッキ、`result.json` なら以前の改良結果の最終デッキ（改良したデッキどうしのリーグ戦）
+- 使えるのはシミュレーターが対応しているカード（約1,100枚）だけです。結果は `data/evolve/<日時>/report.md`
+
+### 画面で見る（シナジー・デッキ改良）
+
+`npm run serve` の Web UI に2つのページがあります。
+
+- **シナジー**（`/graph`）：軸のカードを入れると、グラフの候補を理由つきで表示します。文明・フォーマット・「シミュレーター対応のカードだけ」で絞り込めます。「＋軸」で候補を軸に加え、「つながり」でそのカードの参照・テーマ・同時採用・学習した相性を見られます。`data/graph.sqlite`（`npm run graph:build`）が必要で、作り直したらサーバーを再起動します
+- **デッキ改良**（`/evolve`）：`data/evolve/` の `result.json` を一覧にし、別の対戦での勝率の伸び、仮想敵ごとの勝率、デッキの変化（入れた／抜いた）、ラウンドごとの入れ替えを表示します。新しい結果はページを開き直せば出ます
+
 ### サーバーに置く（GCP）
 
 ```bash
@@ -195,6 +228,7 @@ sets（商品）  keywords / keyword_families（系統）  tags  illustrators  q
 | `test/sim-abilities.test.ts` | キーワード能力：能力文の変換、能力ごとの局面（ブロック、ガードマン、ブレイカー、スピードアタッカー、マッハファイター、パワーアタッカー、スレイヤー、ジャストダイバー、S・トリガー…）、能力入りの大量対戦、能力ありデッキがバニラに勝ち越すこと、カードDBのキーワード抽出との照合 |
 | `test/sim-effects.test.ts` | 効果のエンジン：呪文、S・トリガー呪文、各誘発、同時誘発の解決順、モード選択、手札破壊、バトル、期限付きの変化、連鎖の上限、効果入りの大量対戦と再生 |
 | `test/sim-grammar.test.ts` | 文法（定番の呪文や誘発の実カードの文）、対応外の判定、名前付きの能力、カードDBの効果タグとの照合、全カードでの大量対戦 |
+| `test/graph.test.ts` | シナジーグラフ：種族・能力・カード名・テーマの抽出（相手側の言及の除外、最長一致）、フィクスチャDBからの構築、デッキリストの同時採用、候補と理由、絞り込み、学習エッジ、MCP ツール、学習データの保持 |
 | `test/full-db.test.ts` | **本番DBの完全性**：公式一覧の全収録がDBにあるか、全商品に収録があるか、殿堂が全件対応づいたか、構造の不変条件、有名カードの抜き取り確認、キーワード抽出の公式との一致率、検索速度 |
 
 `npm run build:db` を実行すると `data/build-report.md` が出力されます。中身は次の2つです。
@@ -219,6 +253,7 @@ src/meta/     環境データ：田園補完計画のパーサ・取得・集計
 src/server/   HTTP API + 静的UI + MCP(HTTP)、認証、DBの無停止差し替え
 src/mcp/      MCPのツール定義（tools.ts）と stdio 版の入口（server.ts）
 src/sim/      AI 対戦シミュレーション（ルールエンジン、AI、デッキ生成、棋譜）
+src/graph/    シナジーグラフ（抽出・構築・個人化 PageRank による候補と理由・シミュレーションからの学習）
 src/jobs/     定期更新ジョブ（update: クロール → 構築 → 品質チェック → 公開、meta-update: 環境データ）
 src/storage/  Cloud Storage / ローカルフォルダの共通インターフェース
 web/          フロントエンド（React + Vite。ビルド結果は web/dist）

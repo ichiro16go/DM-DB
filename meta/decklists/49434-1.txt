@@ -1,0 +1,28 @@
+# event: 49434
+# placement: 1
+# archetype: 5Cテレポート
+# meta-archetype: 5Cテレポート
+# player: ハト/Miku
+# format: advance
+# rank: 優勝
+# date: 2026-12-12
+# event-name: Pleiades CS in 竜星のPAO大宮店
+# source: https://supersolenoid.jp/blog-entry-49434.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261212kad-16qqq-1.jpg
+# status: partial
+# transcribed: claude 2026-12-14
+# note: マット上の束を数えると39枚。右上の別置き(ミラクルステラ・超次元サプライズ・ホール・PP-「P」は賞品のプロモ。ドリーム・ボルメテウス・ホワイト・ドラゴンと裏向き1枚も賞品らしい)はデッキに入れていない。1枚どこかを読み落としている。超次元8枚・GR12枚は名前がほとんど読めないので書いていない
+4 コクーン・ツェッペリン
+4 我竜塔第七層 ハッスル・キャッスル
+4 天災 デドダム
+4 ～世紀末の善悪～
+4 NIGHTMAREの逆転撃
+4 鬼修羅と跳次元の決断
+3 とこしえの超人
+3 ロイヤル・エイリアン ～熱奏のファーザー～
+2 宇宙妖精エリンギ
+2 ?
+2 天革の騎令嬢 ミラクルステラ
+1 DREAMの逆転撃
+1 鬼ヶ覇覇覇 ジャオウガ
+1 ドリーム・ボルメテウス・ホワイト・ドラゴン

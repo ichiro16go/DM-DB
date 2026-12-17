@@ -1,0 +1,27 @@
+# event: 49410
+# placement: 3
+# archetype: 白青黒緑ドギラゴン逆
+# meta-archetype: 白青黒緑ドギラゴン逆
+# player: せーご
+# format: original
+# rank: 3位
+# date: 2026-12-11
+# event-name: 晴天CS in 吉祥寺
+# source: https://supersolenoid.jp/blog-entry-49410.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261210zie-05qqq-3.jpg
+# status: complete
+# transcribed: claude 2026-12-14
+# note: 右下のPP-「P」は40枚の外なので含めない。名前の末尾が隠れたカードは見えた部分まで
+4 我竜塔第七層 ハッスル・キャッスル
+4 深淵の逆転撃
+4 邪幽 ジャヴェール / 「ヤベーのを見たいか？」
+4 青寂の精霊龍 カーネル
+4 ～世紀末の善悪～
+3 流星のガイアッシュ・カイザー
+1 悪魔龍 ダークマスターズ
+3 PP-「P」
+3 地封院ギャイ＜まかしとき！＞
+2 天革の騎令嬢 ミラクルステラ
+3 切札混成 光隼 蒼斬丸
+3 烈しき切札 ドギラゴン逆
+2 神聖龍 エモーショナル・ハードコア

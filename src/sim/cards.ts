@@ -43,6 +43,8 @@ export interface SimCard {
   hyperFace?: SimHyperFace;
   /** Races on the primary face (optional, for race-based mechanics like ジャイアント / ササゲール). */
   races?: string[];
+  /** "llm": abilities from Claude's conversion (Phase 3b), not the grammar */
+  effects?: "llm";
 }
 
 export const isCiv = (c: string): c is Civ => (CIVS as string[]).includes(c);
@@ -76,14 +78,21 @@ export interface CardItemLike {
 
 export class UnsupportedCardError extends Error {}
 
+/** Effects converted outside the grammar (Phase 3b, src/sim/llm/store.ts): abilities for a card the grammar cannot read, or null. */
+export interface ConvertedEffects {
+  mode: string;
+  lookup(id: number, isSpell: boolean, lines: string[]): Ability[] | null;
+}
+
 /**
  * DB card → SimCard. Supports:
  *   - single-face non-evolution creatures and spells
  *   - 2-face twinpact cards (non-evolution creature + spell)
  * Throws UnsupportedCardError for other layouts or any ability line the grammar does not know
- * (unless `ignoreAbilities`, which keeps the known abilities and drops the rest).
+ * (unless `ignoreAbilities`, which keeps the known abilities and drops the rest). With `converted`,
+ * a single-face card the grammar cannot read is played with Claude's conversion when there is a usable one.
  */
-export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean } = {}): SimCard {
+export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean; converted?: ConvertedEffects } = {}): SimCard {
   // 2-face cards: twinpact (creature + spell) or 超化獣 hyper-mode (normal creature + hyper creature)
   if (c.faces.length === 2) {
     const [f0, f1] = c.faces;
@@ -171,9 +180,16 @@ export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean 
       `《${c.name}》は使えません（通常のクリーチャー・進化クリーチャー・タマシード・フィールド・呪文・G城・ツインパクト・超化獣のみ）`,
     );
   const parsed = parseCardText(f.abilities, isSpell);
-  if (parsed.unsupported.length > 0 && !opts.ignoreAbilities)
-    throw new UnsupportedCardError(`《${c.name}》は未対応の能力を持ちます: ${parsed.unsupported.join(" / ")}`);
-  if (isEvo && !parsed.abilities.some((a) => a.kind === "evo") && !opts.ignoreAbilities)
+  let abilities = parsed.abilities;
+  let effects: SimCard["effects"];
+  if (parsed.unsupported.length > 0) {
+    const llm = opts.converted?.lookup(c.id, isSpell, f.abilities);
+    if (llm) {
+      abilities = llm;
+      effects = "llm";
+    } else if (!opts.ignoreAbilities) throw new UnsupportedCardError(`《${c.name}》は未対応の能力を持ちます: ${parsed.unsupported.join(" / ")}`);
+  }
+  if (isEvo && !abilities.some((a) => a.kind === "evo") && !opts.ignoreAbilities)
     throw new UnsupportedCardError(`《${c.name}》は未対応の進化条件を持ちます`);
   const isNonPower = isSpell || isGCastle || isField || isTamaseed;
   if (c.minCost === null || (!isNonPower && f.power === null)) throw new UnsupportedCardError(`《${c.name}》はコストかパワーが不明です`);
@@ -184,8 +200,9 @@ export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean 
     cost: c.minCost,
     power: isNonPower ? 0 : f.power!,
     type: isSpell ? "spell" : isGCastle ? "gCastle" : isField ? "field" : isTamaseed ? "tamaseed" : "creature",
-    abilities: parsed.abilities,
+    abilities,
     ...(f.races?.length ? { races: f.races } : {}),
     text: f.abilities,
+    ...(effects ? { effects } : {}),
   };
 }
