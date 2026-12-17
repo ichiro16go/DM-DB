@@ -1,6 +1,7 @@
 import type { CardDetail, CardMeta, DeckAnalysis, DeckCard, DeckResponse, DeckSummary, EntryDetail, Format, Ranking, SearchResult } from "./types";
 import type { GameRecord } from "../../src/sim/runner";
 import type { SimGameMeta, SimRunSummary } from "../../src/server/sim-api";
+import type { EvolveRunDetail, EvolveRunSummary, GraphProfileResponse, GraphSuggestResponse } from "../../src/server/lab-api";
 
 export class ApiError extends Error {
   constructor(
@@ -73,8 +74,14 @@ export const api = {
   deleteDeck: (id: string, version: string) => call<{ ok: true }>(`/api/decks/${encodeURIComponent(id)}?${qs({ version })}`, { method: "DELETE" }),
 
   simRuns: () => call<{ runs: SimRunSummary[] }>("/api/sim/runs"),
-  simRun: (runId: string) =>
-    call<{ id: string; summary: SimRunSummary["summary"]; games: SimGameMeta[] }>(`/api/sim/runs/${encodeURIComponent(runId)}`),
-  simGame: (runId: string, gameId: string) =>
-    call<GameRecord>(`/api/sim/runs/${encodeURIComponent(runId)}/games/${encodeURIComponent(gameId)}`),
+  simRun: (runId: string) => call<{ id: string; summary: SimRunSummary["summary"]; games: SimGameMeta[] }>(`/api/sim/runs/${encodeURIComponent(runId)}`),
+  simGame: (runId: string, gameId: string) => call<GameRecord>(`/api/sim/runs/${encodeURIComponent(runId)}/games/${encodeURIComponent(gameId)}`),
+
+  graphStatus: () => call<{ available: boolean; cards?: number; learned?: { minGames: number; pairs: number; cards: number } }>("/api/graph/status"),
+  graphSuggest: (p: { cards: string[]; civs?: string; format?: Format; limit?: number; sim?: boolean }) =>
+    call<GraphSuggestResponse>(`/api/graph/suggest?${qs({ cards: p.cards.join("|"), civs: p.civs, format: p.format, limit: p.limit, sim: p.sim ? 1 : null })}`),
+  graphProfile: (id: number) => call<GraphProfileResponse>(`/api/graph/profile?${qs({ id })}`),
+
+  evolveRuns: () => call<{ runs: EvolveRunSummary[] }>("/api/evolve/runs"),
+  evolveRun: (id: string) => call<EvolveRunDetail>(`/api/evolve/run?${qs({ id })}`),
 };

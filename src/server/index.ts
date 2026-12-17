@@ -38,7 +38,7 @@ async function main() {
 
   // Synergy graph (npm run graph:build): local file only; the graph_* MCP tools are skipped without it.
   const graph = existsSync(DEFAULT_GRAPH_PATH) ? SynergyGraph.open(DEFAULT_GRAPH_PATH) : undefined;
-  const app = createApp(holder, { auth: config.auth, decks, meta, graph, simDir: join(DATA_DIR, "sim") });
+  const app = createApp(holder, { auth: config.auth, decks, meta, graph, simDir: join(DATA_DIR, "sim"), evolveDir: join(DATA_DIR, "evolve") });
   // React UI (web/dist, built by `npm run build:web`): static files, then index.html for client-side routes.
   const webDir = join(ROOT, "web", "dist");
   const webRoot = relative(process.cwd(), webDir) || ".";

@@ -3,6 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono, type Context, type Next } from "hono";
 import { deckErrorResponse, registerDeckRoutes } from "./decks-api.js";
 import { registerSimRoutes } from "./sim-api.js";
+import { registerLabRoutes } from "./lab-api.js";
 import type { DeckStore } from "../decks/store.js";
 import type { MetaService } from "../meta/service.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -37,6 +38,8 @@ export interface AppOptions {
   graph?: SynergyGraph;
   /** Directory of local simulation runs (`data/sim`); /api/sim routes are mounted when given. */
   simDir?: string;
+  /** Directory of deck improvement runs (`data/evolve`), listed by /api/evolve. */
+  evolveDir?: string;
 }
 
 export type AppEnv = { Variables: { user: string | null } };
@@ -167,6 +170,7 @@ export function createApp(source: DbSource, opts: AppOptions = {}): Hono<AppEnv>
 
   if (opts.decks) registerDeckRoutes(app, dbOf, opts.decks);
   if (opts.simDir) registerSimRoutes(app, opts.simDir);
+  registerLabRoutes(app, { dbOf, engineOf, graph: opts.graph, evolveDir: opts.evolveDir });
 
   if (opts.meta) {
     const meta = opts.meta;

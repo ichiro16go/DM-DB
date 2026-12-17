@@ -1558,7 +1558,6 @@ table.ranking tr.clickable:hover td {
   }
 }
 
-
 /* ===== Simulation Replay Viewer (/sim) ===== */
 .sim-page {
   display: flex;
@@ -1792,7 +1791,10 @@ table.ranking tr.clickable:hover td {
   border-radius: 6px;
   padding: 0 6px 5px;
   overflow: hidden;
-  transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+  transition:
+    transform 0.12s ease,
+    box-shadow 0.12s ease,
+    border-color 0.12s ease;
 }
 .sim-card:hover {
   border-color: var(--accent);
@@ -2343,4 +2345,104 @@ table.ranking tr.clickable:hover td {
   min-width: 56px;
   text-align: right;
   color: var(--muted);
+}
+
+/* ---- シナジー・デッキ改良 ---- */
+.lab-options {
+  margin-top: 10px;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.lab-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.lab-layout:has(.lab-profile) {
+  grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+}
+.lab-profile {
+  position: sticky;
+  top: 12px;
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+}
+.lab-suggest td {
+  vertical-align: top;
+}
+.lab-card {
+  white-space: nowrap;
+}
+.lab-actions {
+  white-space: nowrap;
+}
+.lab-actions button + button {
+  margin-left: 4px;
+}
+.lab-reasons {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+}
+.lab-reasons li + li {
+  margin-top: 2px;
+}
+.lab-selected {
+  background: #eef3ff;
+}
+.lab-accepted {
+  font-weight: 600;
+}
+.lab-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
+.lab-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lab-big {
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.lab-up {
+  color: var(--ok);
+  font-variant-numeric: tabular-nums;
+}
+.lab-down {
+  color: var(--error);
+  font-variant-numeric: tabular-nums;
+}
+tr.lab-added td:first-child {
+  box-shadow: inset 3px 0 0 var(--ok);
+}
+tr.lab-removed td:first-child {
+  box-shadow: inset 3px 0 0 var(--error);
+}
+tr.lab-removed td {
+  color: var(--muted);
+}
+.lab-deck {
+  columns: 2 260px;
+  margin: 6px 0 10px;
+  padding-left: 0;
+  list-style: none;
+  font-size: 13px;
+}
+@media (max-width: 800px) {
+  .lab-layout:has(.lab-profile) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lab-profile {
+    position: static;
+    max-height: none;
+  }
+}
+.lab table.data th {
+  white-space: nowrap;
 }

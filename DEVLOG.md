@@ -115,6 +115,13 @@
 - シミュレータ：`--effects=grammar|verified|partial`（sim・evolve・`graph suggest --sim`）。verified は全行を変換できたカードだけ、partial は一部を変換したカードも使う（変換できなかった行は無視するので、デメリットが消えることがある）。棋譜・レポートでは † 印
 - デッキリストの 213種のうち、文の変換で使える見込みがあるのは 151種（904枚）。ツインパクトなど複数面 27種・タマシード 15種・進化 8種・G城 6種・クロスギア 3種は、エンジン側の対応が要る
 
+### 2026-12-17　シナジーとデッキ改良の画面
+
+- Web UI に「シナジー」（`/graph`）と「デッキ改良」（`/evolve`）を追加。API は `src/server/lab-api.ts`（`/api/graph/status|suggest|profile`、`/api/evolve/runs|run`）
+- 「シミュレーター対応のカードだけ」は対応カードの一覧を初回に作ってDBごとにキャッシュする
+- `result.json` に仮想敵ごとの勝率（`byOpponent`）も書くようにした（以前の結果には無いので、その表は出ない）
+- グラフはサーバー起動時に読むので、`npm run graph:build` や `--learn` の後は再起動が要る
+
 ## 運用メモ
 
 - Web UI：https://dm-card-db-ruvybqhhka-an.a.run.app （ユーザー名 `dm`、パスワードは `gcloud secrets versions access latest --secret=dm-auth-password --project=duel-master-db`）
