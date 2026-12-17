@@ -856,7 +856,7 @@ export class Game {
       (actualTo === "hand" || actualTo === "mana" || actualTo === "graveyard") &&
       has(leavingCard, "megaLastBurst") &&
       leavingCard.spellFace &&
-      !spellsLocked(s, owner, leavingCard.spellFace.cost)
+      !spellsLocked(s, owner, leavingCard.spellFace)
     ) {
       s.queue.push({
         id: s.nextAbilityId++,
@@ -1465,11 +1465,11 @@ export class Game {
           if (c.type === "creature") {
             const cOk = !limitCreatures && hasRace(c.races, st.race) && c.cost <= st.maxCost && (!mustEvolve(c) || evoTargets(s, ctl, c).length > 0);
             const sf = c.spellFace;
-            const sOk = !!sf && !spellsLocked(s, ctl, sf.cost) && hasRace(sf.races, st.race) && sf.cost <= st.maxCost;
+            const sOk = !!sf && !spellsLocked(s, ctl, sf) && hasRace(sf.races, st.race) && sf.cost <= st.maxCost;
             return cOk || sOk;
           }
           if (c.type === "spell") {
-            return !spellsLocked(s, ctl, c.cost) && hasRace(c.races, st.race) && c.cost <= st.maxCost;
+            return !spellsLocked(s, ctl, spellFaceOf(c)!) && hasRace(c.races, st.race) && c.cost <= st.maxCost;
           }
           return false;
         });
@@ -1686,7 +1686,7 @@ export class Game {
       }
       case "castSelfSpell": {
         const sf = spellFaceOf(cardOf(s, src));
-        if (!sf || spellsLocked(s, ctl, sf.cost)) return "done";
+        if (!sf || spellsLocked(s, ctl, sf)) return "done";
         const spAb = sf.abilities.find((x) => x.kind === "spell");
         const spEff = spAb && spAb.kind === "spell" ? spAb.effect : [];
         s.spellsCastThisTurn[ctl] += 1;
@@ -2849,7 +2849,7 @@ export class Game {
           opp.hand = opp.hand.filter((x) => x !== a.iid);
           this.emit({ t: "trigger", player: defender, iid: a.iid });
           if (castSpell) {
-            if (spellsLocked(s, defender, sf?.cost)) bad("cannot cast spells");
+            if (spellsLocked(s, defender, sf ?? undefined)) bad("cannot cast spells");
             // S・トリガー spell: cast for free
             s.spellsCastThisTurn[defender] += 1;
             opp.resolving.push(a.iid);
@@ -2987,7 +2987,7 @@ export class Game {
               const entered = this.enter(ctl, iid, undefined, { summoned: true, fromZone: "deck" });
               if (entered) this.emit({ t: "summon", player: ctl, iid, mana: [] });
             }
-          } else if (sf && !spellsLocked(s, ctl, sf.cost)) {
+          } else if (sf && !spellsLocked(s, ctl, sf)) {
             s.spellsCastThisTurn[ctl] += 1;
             s.players[ctl].resolving.push(iid);
             this.emit({ t: "cast", player: ctl, iid, mana: [], free: true, reason: "mekraid" });
