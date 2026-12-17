@@ -157,6 +157,12 @@
 - `result.json` に仮想敵ごとの勝率（`byOpponent`）も書くようにした（以前の結果には無いので、その表は出ない）
 - グラフはサーバー起動時に読むので、`npm run graph:build` や `--learn` の後は再起動が要る
 
+### 2026-12-17　main の型エラーを解消
+
+- main でシミュレータの効果の書き方（lookTop・mekraid・oppEnter・reveal など）を広げた際、3b の変換の形（`src/sim/llm/schema.ts`）が追従しておらず typecheck が12件失敗していた
+- 変換の形で表せる範囲を `expressible()` で明示し、表せない能力は `toOutputShape` が拒否する（黙って欠落させない）。プロンプトの例・文法との往復テストは表せるカードだけを使う
+- テストの `s.phase` 比較が型の絞り込みで誤検知になっていた3か所を修正
+
 ## 運用メモ
 
 - Web UI：https://dm-card-db-ruvybqhhka-an.a.run.app （ユーザー名 `dm`、パスワードは `gcloud secrets versions access latest --secret=dm-auth-password --project=duel-master-db`）

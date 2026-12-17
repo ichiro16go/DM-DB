@@ -6,6 +6,7 @@ import type { Ability } from "../src/sim/abilities.js";
 import { fromCardItem, UnsupportedCardError } from "../src/sim/cards.js";
 import { judge, missingTags } from "../src/sim/llm/convert.js";
 import { toOutputShape } from "../src/sim/llm/prompt.js";
+import { ConversionError, expressible } from "../src/sim/llm/schema.js";
 import { convertedEffects, effectsArg, readConversions, textHash, usable, writeConversions, type StoredConversion } from "../src/sim/llm/store.js";
 
 const meta = { model: "claude-haiku-5-5", prompt: "test" };
@@ -67,6 +68,27 @@ describe("Phase 3b: judging an answer", () => {
     // a variable used before it is selected
     const bad = judge(spellCard, answer([{ kind: "spell", effect: [{ op: "destroy", target: "x" }] }]), meta, new Set(["removal_destroy"]));
     expect(bad.problems.length).toBeGreaterThan(0);
+  });
+});
+
+describe("Phase 3b: what the conversion shape can express", () => {
+  it("refuses abilities the simulator has but the shape cannot hold", () => {
+    expect(expressible(destroyOpp)).toBe(true);
+    const look: Ability[] = [{ kind: "spell", effect: [{ op: "lookTop", as: "t", n: 3, count: 1, to: "hand", rest: "deckBottom" }] }];
+    expect(expressible(look)).toBe(false);
+    expect(() => toOutputShape(look)).toThrow(ConversionError);
+    // a field the shape would drop (shown hand) makes it inexpressible rather than silently lost
+    const reveal: Ability[] = [
+      {
+        kind: "spell",
+        effect: [
+          { op: "select", as: "t", from: { zone: "hand", owner: "opponent" }, count: 1, reveal: true },
+          { op: "toGraveyard", target: "t" },
+        ],
+      },
+    ];
+    expect(expressible(reveal)).toBe(false);
+    expect(expressible([{ kind: "triggered", when: "oppEnter", optional: false, effect: [{ op: "draw", n: 1 }] }])).toBe(false);
   });
 });
 

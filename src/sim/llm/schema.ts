@@ -232,7 +232,65 @@ const NULL_STEP: Omit<FlatStep, "op"> = {
   optional: null,
 };
 
-function fromStep(st: Step): FlatStep {
+const LLM_OPS = new Set<string>(STEP_OPS);
+const LLM_KINDS = new Set<string>(ABILITY_KINDS);
+const LLM_TRIGGERS = new Set<string>(["enter", "attack", "block", "destroyed", "turnStart", "turnEnd"]);
+type LlmStep = Extract<Step, { op: (typeof STEP_OPS)[number] }>;
+
+const stepsOf = (e: Effect): Step[] => (Array.isArray(e) ? e : e.modes.flat());
+
+/**
+ * Whether abilities use only what the conversion schema can express. The simulator's DSL grew
+ * past it (lookTop, mekraid, oppEnter …); those cards are read by the grammar only, and
+ * toOutputShape refuses them.
+ */
+export function expressible(abilities: Ability[]): boolean {
+  return abilities.every((a) => {
+    if (!LLM_KINDS.has(a.kind)) return false;
+    if (a.kind === "triggered" && !LLM_TRIGGERS.has(a.when)) return false;
+    const keys = new Set(["kind", ...(ABILITY_KEYS[a.kind] ?? [])]);
+    if (Object.entries(a).some(([k, v]) => v !== undefined && !keys.has(k))) return false;
+    if (a.kind === "spell" || a.kind === "triggered" || a.kind === "superBonus") return stepsOf(a.effect).every(stepExpressible);
+    return true;
+  });
+}
+
+/** Fields of an ability (beyond kind) that the shape keeps. */
+const ABILITY_KEYS: Record<string, string[]> = {
+  spell: ["effect"],
+  superBonus: ["effect"],
+  triggered: ["when", "optional", "effect"],
+  breaker: ["shields"],
+  powerAttacker: ["plus"],
+  battlePower: ["plus"],
+  cannotAttack: ["target"],
+  destroyedTo: ["zone"],
+};
+
+/** Fields of a step (beyond op and optional) and of a selector filter that the shape keeps. */
+const FILTER_KEYS = new Set(["type", "maxPower", "minPower", "maxCost", "minCost", "tapped", "civs"]);
+const STEP_KEYS: Record<string, string[]> = {
+  select: ["as", "from", "count", "chooser", "upTo", "random"],
+  draw: ["n"],
+  mill: ["n"],
+  manaFromDeck: ["n"],
+  shieldFromDeck: ["n"],
+  discard: ["player", "n", "random"],
+  power: ["target", "plus", "until"],
+  cannotAttack: ["target", "until", "alsoBlock"],
+};
+
+function stepExpressible(st: Step): boolean {
+  if (!LLM_OPS.has(st.op)) return false;
+  const keys = new Set(["op", "optional", ...(STEP_KEYS[st.op] ?? ["target"])]);
+  if (Object.entries(st).some(([k, v]) => v !== undefined && !keys.has(k))) return false;
+  if (st.op === "select") return Object.entries(st.from.filter ?? {}).every(([k, v]) => v === undefined || FILTER_KEYS.has(k));
+  return true;
+}
+
+function fromStep(step: Step): FlatStep {
+  if (!LLM_OPS.has(step.op)) throw new ConversionError(`変換の形で表せない操作: ${step.op}`);
+  const st = step as LlmStep;
   const f: FlatStep = { ...NULL_STEP, op: st.op, optional: st.optional ?? null };
   switch (st.op) {
     case "select": {
@@ -283,10 +341,12 @@ const NULL_ABILITY: Omit<FlatAbility, "kind"> = {
   modes: null,
 };
 
+/** Simulator abilities → the conversion shape (for the prompt's examples). Throws ConversionError for what the shape cannot express (see expressible). */
 export function toOutputShape(abilities: Ability[], unsupported: string[] = []): Conversion {
   return {
     abilities: abilities.map((a): FlatAbility => {
-      const base = { ...NULL_ABILITY, kind: a.kind };
+      if (!LLM_KINDS.has(a.kind)) throw new ConversionError(`変換の形で表せない能力: ${a.kind}`);
+      const base = { ...NULL_ABILITY, kind: a.kind as FlatAbility["kind"] };
       const eff = (e: Effect) =>
         Array.isArray(e) ? { steps: e.map(fromStep) } : { chooseModes: e.chooseModes, repeat: !!e.repeat, modes: e.modes.map((m) => m.map(fromStep)) };
       switch (a.kind) {
@@ -294,7 +354,8 @@ export function toOutputShape(abilities: Ability[], unsupported: string[] = []):
         case "superBonus":
           return { ...base, ...eff(a.effect) };
         case "triggered":
-          return { ...base, when: a.when, ...eff(a.effect) };
+          if (!LLM_TRIGGERS.has(a.when)) throw new ConversionError(`変換の形で表せない誘発: ${a.when}`);
+          return { ...base, when: a.when as FlatAbility["when"], ...eff(a.effect) };
         case "breaker":
           return { ...base, shields: a.shields === "all" ? -1 : a.shields };
         case "powerAttacker":

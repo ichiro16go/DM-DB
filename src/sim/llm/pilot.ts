@@ -24,7 +24,7 @@ import type { Ability } from "../abilities.js";
 import { parseCardText } from "../effects/grammar.js";
 import { Rng } from "../rng.js";
 import { cardPrompt, PROMPT_VERSION, systemPrompt, type ExampleCard } from "./prompt.js";
-import { canonical, checkAbilities, ConversionError, ConversionSchema, type Conversion, sameAbilities, toAbilities } from "./schema.js";
+import { canonical, checkAbilities, ConversionError, expressible, ConversionSchema, type Conversion, sameAbilities, toAbilities } from "./schema.js";
 
 const arg = (n: string) =>
   argv
@@ -72,7 +72,8 @@ export function loadCards(engine: SearchEngine): Card[] {
 
 /** Worked examples covering the main shapes, taken from grammar-readable cards (never from the sample). */
 export function pickExamples(cards: Card[], exclude: Set<number>): ExampleCard[] {
-  const readable = cards.filter((c) => c.grammar && !exclude.has(c.id));
+  // examples must be expressible in the conversion shape (the grammar also reads things it cannot hold)
+  const readable = cards.filter((c) => c.grammar && expressible(c.grammar) && !exclude.has(c.id));
   const kinds = (c: Card) => c.grammar!.map((a) => a.kind);
   const steps = (c: Card) =>
     c.grammar!.flatMap((a) =>
