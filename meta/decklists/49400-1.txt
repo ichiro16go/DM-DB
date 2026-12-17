@@ -9,17 +9,19 @@
 # event-name: flat- Championship 【オリジナル】 in 大須
 # source: https://supersolenoid.jp/blog-entry-49400.html
 # image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261006tgb-0021qqq-1.png
-# status: partial
+# status: complete
 # transcribed: claude 2026-12-14
-# note: 低解像度の画像。読めた名前だけ。シャオウガ系・地版・てでキングダム系は名前を確定できず
-4 カンゴク入道の巻
-? 4
-? 4
-? 4
-? 4
-? 4
+# note: 全40枚を利用者が元画像から確認して補完（2026-12-17）。低解像度からの書き起こしで読んだカンゴク入道の巻・ロスト・チョイスは誤読だった
+
+4 ヘルコプ太の心絵
+4 ジャスミンの地版
+4 禁断英雄 モモキングダムX
+3 カレイコの黒像
+4 ドファドファ叩くナウ
 3 バクロ法師の封
-? 3
+2 「非道」の鬼 ゴウケン齋
+3 CRY-S-MAX ジャオウガ
+4 キャンベロ <レッゾ.Star>
 3 一王二命三眼槍の封
-3 ロスト・チョイス
-? 4
+4 鬼黒皇グレイテスト・ジャオウガ
+2 終来王鬼 ジャオウガ

@@ -29,7 +29,11 @@ import {
   effectiveCreaturePayment,
   effectiveHas,
   effectiveSpellPayment,
+  deckToGraveyardActive,
   evoTargets,
+  isEvolutionCard,
+  isOniTime,
+  pickFitsBudget,
   invasionCandidates,
   isOniEnd,
   leaveSaveCandidates,
@@ -106,6 +110,8 @@ export type Event =
   | { t: "sBack"; player: PlayerId; iid: number; discard: number }
   | { t: "exLife"; iid: number; shield: number; added: boolean } // added: shield made on entering; else it left instead of the creature
   | { t: "gNeoSave"; iid: number; under: number[]; to: MoveTo } // G-NEO進化: under-cards left instead of the creature
+  | { t: "lossReplaced"; player: PlayerId; by: number; iid: number } // 「自分がゲームに負ける時、かわりに」 (三眼槍の封)
+  | { t: "cryMax"; iid: number; shield?: number; destroyed: number[] } // CRY-S-MAX進化's replacement
   | { t: "leaveSave"; player: PlayerId; iid: number; sacrifice: number } // アーテル等: sacrifice another creature instead of leaving
   | { t: "save"; player: PlayerId; iid: number } // シールド・セイバー destroyed instead of a shield
   | { t: "ability"; player: PlayerId; source: number; spell: boolean; skipped?: boolean }
@@ -285,7 +291,91 @@ export class Game {
       return;
     }
     if (this.state.playerLocks.some((l) => l.player === p && l.kind === "cannotLose")) return;
+    if (this.avoidLoss(p)) return;
     this.finish(other(p), "deckOut");
+  }
+
+  /**
+   * 「自分がゲームに負ける時、かわりに…」: CRY-S-MAX ジャオウガ (destroy 3 own face-up cards or put 1 shield into the graveyard)
+   * or 一王二命三眼槍の封 (put a デモニオ from hand onto it). The AI always uses them. Returns true when the loss was replaced.
+   */
+  private avoidLoss(p: PlayerId): boolean {
+    const s = this.state;
+    for (const c of s.players[p].battle) {
+      if (isElementActive(c) && has(activeCard(s, c.iid), "cryMax") && this.payCryMax(p, c.iid)) return true;
+    }
+    for (const c of s.players[p].battle) {
+      if (!isElementActive(c)) continue;
+      const ab = activeCard(s, c.iid).abilities.find((a) => a.kind === "lossReplaceEvolve");
+      if (!ab || ab.kind !== "lossReplaceEvolve") continue;
+      const pick = s.players[p].hand
+        .filter((iid) => {
+          const hc = cardOf(s, iid);
+          return hc.type === "creature" && hc.cost <= ab.maxCost && hasRace(hc.races, ab.race) && evoTargets(s, p, hc).includes(c.iid);
+        })
+        .sort((a, b) => cardOf(s, b).cost - cardOf(s, a).cost)[0];
+      if (pick === undefined) continue;
+      s.players[p].hand = s.players[p].hand.filter((x) => x !== pick);
+      this.emit({ t: "lossReplaced", player: p, by: c.iid, iid: pick });
+      this.enter(p, pick, c.iid, { summoned: false, fromZone: "hand" });
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * CRY-S-MAX進化's replacement: put 1 own shield into the graveyard, or destroy 3 own face-up cards other than `iid`
+   * (cheapest first). AI policy: the shield when there is one. Returns false when neither is possible.
+   */
+  private payCryMax(p: PlayerId, iid: number): boolean {
+    const s = this.state;
+    const pl = s.players[p];
+    if (pl.shields.length > 0) {
+      const sid = pl.shields[pl.shields.length - 1]!;
+      this.move(sid, "graveyard", "effect", { fromReplacement: true });
+      this.emit({ t: "cryMax", iid, shield: sid, destroyed: [] });
+      return true;
+    }
+    const others = pl.battle
+      .filter((c) => c.iid !== iid)
+      .map((c) => c.iid)
+      .sort((a, b) => cardOf(s, a).cost - cardOf(s, b).cost);
+    if (others.length < 3) return false;
+    const victims = others.slice(0, 3);
+    this.emit({ t: "cryMax", iid, destroyed: victims });
+    for (const v of victims) this.destroy(v, { fromReplacement: true });
+    return true;
+  }
+
+  /** Put cards under battle-zone creature `iid` and fire 「このクリーチャーに含まれるカードがN枚になった時」. */
+  private addUnder(iid: number, cards: number[]) {
+    const s = this.state;
+    const owner = s.instances[iid]!.owner;
+    const c = s.players[owner].battle.find((x) => x.iid === iid);
+    if (!c || cards.length === 0) return;
+    const before = 1 + (c.under?.length ?? 0);
+    c.under = [...(c.under ?? []), ...cards];
+    const after = before + cards.length;
+    for (const a of activeCard(s, iid).abilities) {
+      if (a.kind === "triggered" && a.when === "stackReached" && a.conditionCount !== undefined && before < a.conditionCount && after >= a.conditionCount) {
+        s.queue.push({ id: s.nextAbilityId++, controller: owner, source: iid, spell: false, optional: a.optional, effect: a.effect });
+      }
+    }
+  }
+
+  /** Take the top card of `p`'s deck for a zone other than the hand: under カレイコの黒像 it goes to the graveyard instead (returns undefined then). */
+  private takeDeckTop(p: PlayerId): number | undefined {
+    const s = this.state;
+    const top = s.players[p].deck.shift();
+    if (top === undefined) return undefined;
+    if (deckToGraveyardActive(s)) {
+      s.players[p].graveyard.push(top);
+      this.emit({ t: "move", iid: top, to: "graveyard", reason: "effect" });
+      this.onGraveAdded(p, top);
+      this.checkDeckOut(p);
+      return undefined;
+    }
+    return top;
   }
 
   // ---------------------------------------------------------------- zones
@@ -330,8 +420,9 @@ export class Game {
     if (!c) return;
     let placed = 0;
     for (let i = 0; i < n; i++) {
-      const top = pl.deck.shift();
-      if (top === undefined) break;
+      if (pl.deck.length === 0) break;
+      const top = this.takeDeckTop(owner);
+      if (top === undefined) continue;
       c.seals = [...(c.seals ?? []), top];
       placed++;
       this.checkDeckOut(owner);
@@ -439,11 +530,11 @@ export class Game {
     const ownerMana = s.players[owner].mana.length;
     const summoned = opts?.summoned ?? false;
     const fromZone = opts?.fromZone ?? "hand";
-    const sources: SimCard[] = [
-      ...s.players[opp].battle.map((c) => activeCard(s, c.iid)),
-      ...s.players[opp].shields.filter((x) => s.players[opp].faceUpShields.includes(x)).map((x) => cardOf(s, x)),
+    const sources: [number, SimCard][] = [
+      ...s.players[opp].battle.map((c): [number, SimCard] => [c.iid, activeCard(s, c.iid)]),
+      ...s.players[opp].shields.filter((x) => s.players[opp].faceUpShields.includes(x)).map((x): [number, SimCard] => [x, cardOf(s, x)]),
     ];
-    for (const sc of sources) {
+    for (const [srcIid, sc] of sources) {
       for (const a of sc.abilities) {
         if (a.kind !== "enterReplace") continue;
         // `a.turn` is relative to `opp` (the controller of the replacement card)
@@ -452,6 +543,12 @@ export class Game {
         if (a.costOverMana && cost <= ownerMana) continue;
         if (a.nonSummonOnly && summoned) continue;
         if (a.fromNonHandOnly && fromZone === "hand") continue;
+        if (a.ownHandAtMost !== undefined && s.players[opp].hand.length > a.ownHandAtMost) continue;
+        if (a.oncePerTurn) {
+          // the negated iid keeps it apart from the card's once-per-turn triggered abilities
+          if (s.oncePerTurnTriggered.includes(-srcIid - 1)) continue;
+          s.oncePerTurnTriggered.push(-srcIid - 1);
+        }
         return a.to;
       }
     }
@@ -480,7 +577,7 @@ export class Game {
     }
     const opp = other(owner);
     const oppBattleTap = s.players[opp].battle.some(
-      (c) => isElementActive(c) && activeCard(s, c.iid).abilities.some((a) => a.kind === "oppEntersTapped" && a.battle),
+      (c) => isElementActive(c) && activeCard(s, c.iid).abilities.some((a) => a.kind === "oppEntersTapped" && a.battle && (!a.oniTime || isOniTime(s))),
     );
     const enterTapped = isCreature && (!!opts?.tapped || oppBattleTap);
     // ジャストダイバー: protected until the start of its owner's next turn
@@ -521,9 +618,16 @@ export class Game {
       s.players[owner].battle.push(creature);
     }
     if (isCreature) s.creaturesEnteredThisTurn[owner] += 1;
+    // S-MAX進化: a player keeps only one S-MAX evolution creature (the new one; the rest go back to the hand)
+    if (card.abilities.some((a) => a.kind === "evo" && a.sMax)) {
+      for (const oc of s.players[owner].battle.slice()) {
+        if (oc.iid !== iid && activeCard(s, oc.iid).abilities.some((a) => a.kind === "evo" && a.sMax))
+          this.move(oc.iid, "hand", "effect", { fromReplacement: true });
+      }
+    }
     // EXライフ: the top card of the deck becomes a shield linked to this creature (unless shield adding is blocked)
     if (has(card, "exLife") && !this.shieldAddBlocked(owner)) {
-      const top = s.players[owner].deck.shift();
+      const top = this.takeDeckTop(owner);
       if (top !== undefined) {
         s.players[owner].shields.push(top);
         creature.exShield = top;
@@ -544,6 +648,7 @@ export class Game {
       for (const a of activeCard(s, mc.iid).abilities) {
         if (a.kind === "triggered" && a.when === "ownEnter") {
           if (a.triggerRace && !hasRace(card.races, a.triggerRace)) continue;
+          if (a.otherOnly && mc.iid === iid) continue;
           if (a.oncePerTurn && s.oncePerTurnTriggered.includes(mc.iid)) continue;
           if (a.oncePerTurn) s.oncePerTurnTriggered.push(mc.iid);
           s.queue.push({
@@ -606,7 +711,7 @@ export class Game {
     if (!w) return false;
     const owner = s.instances[iid]!.owner;
     const card = cardOf(s, iid);
-    if (to === "battle" && (card.type !== "creature" || creatureLimitReached(s, owner))) return false;
+    if (to === "battle" && (card.type === "creature" ? creatureLimitReached(s, owner) : card.type !== "tamaseed")) return false;
     if (to === "shield" && this.shieldAddBlocked(owner)) return false;
     // G城: when leaving the shield zone while face-up, goes to graveyard instead
     let actualTo: MoveTo = to;
@@ -616,6 +721,8 @@ export class Game {
       s.players[w.player].faceUpShields = s.players[w.player].faceUpShields.filter((x) => x !== iid);
       actualTo = "graveyard";
     }
+    // カレイコの黒像: from a deck to any zone but the hand (or back into the deck) → graveyard
+    if (w.zone === "deck" && actualTo !== "hand" && actualTo !== "deckBottom" && deckToGraveyardActive(s)) actualTo = "graveyard";
     const leavingCard = w.zone === "battle" ? activeCard(s, iid) : card;
     const leavingUnder = w.zone === "battle" ? (s.players[w.player].battle.find((x) => x.iid === iid)?.under ?? []) : [];
     const leavingSeals = w.zone === "battle" ? (s.players[w.player].battle.find((x) => x.iid === iid)?.seals ?? []) : [];
@@ -645,11 +752,40 @@ export class Game {
           return false;
         }
       }
+      // CRY-S-MAX進化 / ゴウケン齋: 「このクリーチャーが離れる時、かわりに…」 (the AI always uses them)
+      if (!opts?.skipLeaveSave && has(leavingCard, "cryMax") && this.payCryMax(w.player, iid)) return false;
+      if (!opts?.skipLeaveSave && has(leavingCard, "leaveReplaceDiscard") && s.players[w.player].hand.length > 0) {
+        const hand = s.players[w.player].hand;
+        const discard = hand.slice().sort((a, b) => cardOf(s, a).cost - cardOf(s, b).cost)[0]!;
+        this.move(discard, "graveyard", "effect", { fromReplacement: true });
+        this.emit({ t: "discard", player: w.player, iid: discard, random: false });
+        return false;
+      }
       // 離れる時身代わり置換 (アーテル・ゴルギーニ / ウルトラ・セイバー)
       if (!opts?.skipLeaveSave && card.type === "creature" && currentPower(s, iid, false) > 0 && leaveSaveCandidates(s, w.player, iid).length > 0) {
         s.pendingLeaveSaves.push({ player: w.player, iid, to: actualTo, reason });
         return false;
       }
+    }
+    // スター進化: when it leaves, only the top card leaves (the card under it stays as the new top)
+    if (w.zone === "battle" && leavingUnder.length > 0 && leavingCard.abilities.some((a) => a.kind === "evo" && a.star)) {
+      const pl0 = s.players[w.player];
+      const idx = pl0.battle.findIndex((x) => x.iid === iid);
+      const c = pl0.battle[idx]!;
+      const restUnder = leavingUnder.slice(1);
+      pl0.battle[idx] = {
+        iid: leavingUnder[0]!,
+        tapped: has(leavingCard, "untapUnderOnLeave") ? false : c.tapped,
+        enteredTurn: c.enteredTurn,
+        ...(restUnder.length > 0 ? { under: restUnder } : {}),
+        ...(c.seals?.length ? { seals: c.seals } : {}),
+      };
+      s.modifiers = s.modifiers.filter((m) => m.iid !== iid);
+      if (s.pendingAttack?.attacker === iid) s.pendingAttack.attacker = leavingUnder[0]!;
+      this.putIntoZone(owner, iid, actualTo);
+      this.emit({ t: "move", iid, to: actualTo, reason });
+      if (reason === "destroy") this.queueTriggers(iid, "destroyed", leavingCard, []);
+      return true;
     }
     this.removeFrom(w, iid);
     const pl = s.players[owner];
@@ -778,7 +914,11 @@ export class Game {
   private draw(p: PlayerId) {
     const pl = this.state.players[p];
     const iid = pl.deck.shift();
-    if (iid === undefined) return;
+    if (iid === undefined) {
+      // still no cards after a replaced loss (CRY-S-MAX / 三眼槍): the loss is checked again
+      this.checkDeckOut(p);
+      return;
+    }
     pl.hand.push(iid);
     this.emit({ t: "draw", player: p, iid });
     this.checkDeckOut(p);
@@ -849,6 +989,19 @@ export class Game {
         const sc = s.players[controller].battle.find((c) => c.iid === source);
         return !!sc && sc.tapped && !s.inExtraTurn;
       }
+      case "selfUntapped": {
+        const sc = s.players[controller].battle.find((c) => c.iid === source);
+        return !!sc && !sc.tapped;
+      }
+      case "civElementCount":
+        return (
+          conditionCiv !== undefined &&
+          s.players[controller].battle.filter((c) => {
+            if (!isElementActive(c)) return false;
+            const ac = activeCard(s, c.iid);
+            return (ac.type === "creature" || ac.type === "tamaseed") && ac.civs.includes(conditionCiv);
+          }).length >= (conditionCount ?? 0)
+        );
     }
   }
 
@@ -878,6 +1031,20 @@ export class Game {
           ...(a.oncePerGame ? { oncePerGame: a.oncePerGame } : {}),
         });
       }
+  }
+
+  /** 「自分の他の<文明>のクリーチャーが攻撃する時」 on `p`'s other creatures (悪名き侵略 レッドアウト). */
+  private queueOwnOtherAttack(p: PlayerId, attacker: number) {
+    const s = this.state;
+    const atk = activeCard(s, attacker);
+    for (const c of s.players[p].battle) {
+      if (c.iid === attacker || isSealed(c)) continue;
+      for (const a of activeCard(s, c.iid).abilities) {
+        if (a.kind !== "triggered" || a.when !== "ownOtherAttack") continue;
+        if (a.triggerCiv && !atk.civs.includes(a.triggerCiv)) continue;
+        s.queue.push({ id: s.nextAbilityId++, controller: p, source: c.iid, spell: false, optional: a.optional, effect: a.effect });
+      }
+    }
   }
 
   private queueSpell(controller: PlayerId, iid: number, bonus: Step[] | null = null, toDeckBottom = false) {
@@ -1199,15 +1366,24 @@ export class Game {
         const cands = candidates(s, st.from, ctl, chooser, src, f.vars, st.count !== "all", f.ability.spell);
         if (cands.length === 0) {
           f.vars[st.as] = [];
+          if (st.abortIfEmpty) {
+            this.endExec();
+            return "wait";
+          }
           return "done";
         }
-        const n = st.count === "all" ? cands.length : Math.min(st.count, cands.length);
+        const per = st.count === "all" ? cands.length : st.count;
+        const n = Math.min(st.countOf !== undefined ? per * this.refs(f, st.countOf).length : per, cands.length);
+        if (n === 0) {
+          f.vars[st.as] = [];
+          return "done";
+        }
         if (st.random) {
           const pool = [...cands];
           f.vars[st.as] = Array.from({ length: n }, () => pool.splice(this.rng.int(pool.length), 1)[0]!);
           return "done";
         }
-        if (st.count === "all" || (!st.upTo && cands.length <= n)) {
+        if ((st.count === "all" && !st.upTo) || (!st.upTo && cands.length <= n)) {
           f.vars[st.as] = cands.slice(0, n);
           return "done";
         }
@@ -1220,6 +1396,7 @@ export class Game {
           min: st.upTo ? 0 : n,
           max: n,
           ...(st.reveal ? { reveal: true } : {}),
+          ...(st.totalCostMax !== undefined ? { totalCostMax: st.totalCostMax } : {}),
         };
         return "wait";
       }
@@ -1548,6 +1725,11 @@ export class Game {
       }
       case "discard": {
         const p = st.player === "opponent" ? other(ctl) : ctl;
+        if (st.orDestroySelf && s.players[p].hand.length < st.n) {
+          // 「それができなければ、このクリーチャーを破壊する」
+          if (this.locate(src)?.zone === "battle") this.destroy(src);
+          return "done";
+        }
         if (st.random) {
           for (let i = 0; i < st.n && s.players[p].hand.length > 0; i++) {
             const hand = s.players[p].hand;
@@ -1683,6 +1865,51 @@ export class Game {
         }
         return "done";
       }
+      case "ifRef": {
+        const ok = this.refs(f, st.ref).some((iid) => {
+          const w = this.locate(iid);
+          return !!w && matchesFilter(s, iid, w.player, w.zone === "battle" ? "battle" : "graveyard", st.filter, ctl, src, f.vars, false);
+        });
+        if (!ok) {
+          this.endExec();
+          return "wait";
+        }
+        return "done";
+      }
+      case "revealUntilUnder": {
+        // 禁断スター進化: reveal until a non-evolution card of the race; it goes under the source, the rest stay in the deck
+        const deck = s.players[ctl].deck;
+        const idx = deck.findIndex((iid) => {
+          const c = cardOf(s, iid);
+          return hasRace(c.races, st.race) && !isEvolutionCard(c);
+        });
+        if (idx >= 0 && this.locate(src)?.zone === "battle") {
+          const [found] = deck.splice(idx, 1);
+          if (deckToGraveyardActive(s)) {
+            s.players[ctl].graveyard.push(found!);
+            this.onGraveAdded(ctl, found!);
+          } else this.addUnder(src, [found!]);
+          this.emit({ t: "move", iid: found!, to: deckToGraveyardActive(s) ? "graveyard" : "battle", reason: "effect" });
+          this.checkDeckOut(ctl);
+        }
+        return "done";
+      }
+      case "deckTopUnder": {
+        if (this.locate(src)?.zone !== "battle" || s.players[ctl].deck.length === 0) return "done";
+        const top = this.takeDeckTop(ctl);
+        if (top !== undefined) {
+          this.addUnder(src, [top]);
+          this.emit({ t: "move", iid: top, to: "battle", reason: "effect" });
+          this.checkDeckOut(ctl);
+        }
+        return "done";
+      }
+      case "shuffleDeck":
+        this.rng.shuffle(s.players[ctl].deck);
+        return "done";
+      case "limitOppCreatures":
+        s.playerLocks.push({ player: other(ctl), kind: "creatureLimit", max: st.max, pending: true, expires: { turn: Number.MAX_SAFE_INTEGER, at: "end" } });
+        return "done";
       case "ifCiv": {
         const ok = this.refs(f, st.ref).some((iid) => cardOf(s, iid).civs.some((c) => st.civs.includes(c)));
         if (!ok) {
@@ -1714,6 +1941,13 @@ export class Game {
     // 「次の自分のターンのはじめまで」 ends now
     s.modifiers = s.modifiers.filter((m) => !(m.expires.at === "start" && m.expires.turn <= s.turn));
     s.playerLocks = s.playerLocks.filter((l) => !(l.expires.at === "start" && l.expires.turn <= s.turn));
+    // 「次の相手のターン中」 locks start now and end with this turn
+    for (const l of s.playerLocks) {
+      if (l.pending && l.player === p) {
+        l.pending = false;
+        l.expires = { turn: s.turn, at: "end" };
+      }
+    }
     const pl = s.players[p];
     pl.chargesThisTurn = 0;
     s.attackedThisTurn = false;
@@ -1758,7 +1992,8 @@ export class Game {
       for (const m of tappedMana) if (chosen.has(m.iid)) m.tapped = false;
     }
     for (const c of pl.battle) {
-      if (!s.modifiers.some((m) => m.iid === c.iid && m.kind === "skipUntap")) c.tapped = false;
+      if (s.modifiers.some((m) => m.iid === c.iid && m.kind === "skipUntap") || has(activeCard(s, c.iid), "noUntap")) continue;
+      c.tapped = false;
     }
     for (const c of pl.battle) this.queueTriggers(c.iid, "turnStart");
     for (const c of s.players[other(p)].battle) this.queueTriggers(c.iid, "oppTurnStart");
@@ -1853,7 +2088,13 @@ export class Game {
         const skipDraw = s.config.firstPlayerSkipsFirstDraw && s.turn === 1;
         if (!skipDraw) this.draw(s.active);
         if (this.over) return false;
-        s.phase = s.players[s.active].hand.length === 0 ? "main" : "charge"; // nothing to charge
+        const next = s.players[s.active].hand.length === 0 ? "main" : "charge"; // nothing to charge
+        if (s.queue.length > 0) {
+          // abilities from the draw (e.g. a replaced deck-out loss put a creature out): resolve them first
+          s.continuations.push({ k: "phase", phase: next, decider: s.active });
+          return false;
+        }
+        s.phase = next;
         s.decider = s.active;
         return false;
       }
@@ -2008,6 +2249,10 @@ export class Game {
         s.continuations.push({ k: "phase", phase: "attack", decider: s.active });
         return;
       }
+      if (this.avoidLoss(oppId)) {
+        s.continuations.push({ k: "phase", phase: "attack", decider: s.active });
+        return;
+      }
       return this.finish(s.active, "directAttack");
     }
     s.pendingBreak = { attacker, remaining: effectiveBreaks(s, attacker, opp.shields.length, currentPower(s, attacker, true)), broken: [] };
@@ -2072,6 +2317,10 @@ export class Game {
           if (mustEvolve(card) && a.on === undefined) bad("evolution creature requires a base");
           if (a.on !== undefined && !evoTargets(s, p, card).includes(a.on)) bad("invalid evolution target");
           if (a.bad && !has(card, "bad")) bad("card lacks B・A・D");
+          if (a.shields) {
+            const scr = card.abilities.find((x) => x.kind === "shieldCostReduce");
+            if (!scr || scr.kind !== "shieldCostReduce" || a.shields > scr.max || a.shields > me.shields.length) bad("invalid shield choice");
+          }
           if (a.sacrifices?.length) {
             if (!hasRace(card.races, "ディスペクター")) bad("ササゲール requires ディスペクター");
             if (new Set(a.sacrifices).size !== a.sacrifices.length) bad("duplicate ササゲール sacrifice");
@@ -2086,7 +2335,7 @@ export class Game {
         }
         const payment =
           a.type === "summon"
-            ? effectiveCreaturePayment(s, p, card, { bad: a.bad, sacrifices: a.sacrifices })
+            ? effectiveCreaturePayment(s, p, card, { bad: a.bad, sacrifices: a.sacrifices, shields: a.shields })
             : effectiveSpellPayment(s, p, sf!, { bads: a.bads });
         const mana = this.pay(p, payment, a.type === "cast" ? sf!.name : card.name, a.mana, bad);
         me.hand = me.hand.filter((x) => x !== a.iid);
@@ -2103,6 +2352,8 @@ export class Game {
             if (a.bad) {
               s.modifiers.push({ iid: a.iid, kind: "destroyAtEndOfTurn", expires: { turn: s.turn, at: "end" } });
             }
+            // グレイテスト・ジャオウガ: the chosen shields go to the hand (their S・トリガー cannot be used)
+            if (a.shields) for (const sid of me.shields.slice(-a.shields)) this.move(sid, "hand");
           }
         } else {
           s.spellsCastThisTurn[p] += 1;
@@ -2243,6 +2494,7 @@ export class Game {
           ...(balchurisHand.length > 0 ? { balchurisHand } : {}),
         };
         this.queueTriggers(a.attacker, "attack");
+        this.queueOwnOtherAttack(p, a.attacker);
         s.continuations.push({ k: "afterAttack" });
         s.continuations.push({ k: "counterStep", player: other(p) });
         s.continuations.push({ k: "counterStep", player: p });
@@ -2372,10 +2624,15 @@ export class Game {
         const decPl = s.players[dec];
         if (!decPl.hand.includes(a.iid) || !canUseOniEndCast(s, dec, a.iid)) bad("cannot use counter spell");
         decPl.hand = decPl.hand.filter((x) => x !== a.iid);
-        decPl.resolving.push(a.iid);
-        s.spellsCastThisTurn[dec] += 1;
-        this.emit({ t: "cast", player: dec, iid: a.iid, mana: [], free: true, reason: "oniEnd" });
-        this.queueSpell(dec, a.iid);
+        if (cardOf(s, a.iid).type === "tamaseed") {
+          // 一王二命三眼槍の封: the tamaseed is put into the battle zone
+          if (this.enter(dec, a.iid, undefined, { summoned: false, fromZone: "hand" })) this.emit({ t: "playElement", player: dec, iid: a.iid, mana: [] });
+        } else {
+          decPl.resolving.push(a.iid);
+          s.spellsCastThisTurn[dec] += 1;
+          this.emit({ t: "cast", player: dec, iid: a.iid, mana: [], free: true, reason: "oniEnd" });
+          this.queueSpell(dec, a.iid);
+        }
         s.continuations.push({ k: "counterStep", player: dec });
         return this.pump();
       }
@@ -2407,6 +2664,9 @@ export class Game {
           } else {
             this.enter(dec, a.iid, undefined, { summoned: true, fromZone: "hand" });
           }
+        } else if (card.type === "tamaseed") {
+          // バクロ法師の封: S・バック puts the tamaseed into the battle zone
+          if (this.enter(dec, a.iid, undefined, { summoned: false, fromZone: "hand" })) this.emit({ t: "playElement", player: dec, iid: a.iid, mana: [] });
         } else {
           s.spellsCastThisTurn[dec] += 1;
           decPl.resolving.push(a.iid);
@@ -2680,7 +2940,8 @@ export class Game {
         return;
       }
       case "pick": {
-        if (pr.type !== "pick" || !pr.candidates.includes(a.iid) || pr.picked.includes(a.iid) || pr.picked.length >= pr.max) bad("cannot pick that");
+        if (pr.type !== "pick" || !pr.candidates.includes(a.iid) || pr.picked.includes(a.iid) || pr.picked.length >= pr.max || !pickFitsBudget(s, pr, a.iid))
+          bad("cannot pick that");
         pr.picked.push(a.iid);
         if (pr.picked.length >= pr.max) this.finishPick(); // nothing more to pick
         return;
@@ -2709,6 +2970,12 @@ export class Game {
         for (const iid of pr.picked) {
           const card = cardOf(s, iid);
           s.players[ctl].deck = s.players[ctl].deck.filter((x) => x !== iid);
+          if (deckToGraveyardActive(s)) {
+            // カレイコの黒像: neither summoned nor cast; the card goes to the graveyard
+            s.players[ctl].graveyard.push(iid);
+            this.onGraveAdded(ctl, iid);
+            continue;
+          }
           const sf = spellFaceOf(card);
           const canCreature = card.type === "creature" && !creatureLimitReached(s, ctl) && (!mustEvolve(card) || evoTargets(s, ctl, card).length > 0);
           if (canCreature) {

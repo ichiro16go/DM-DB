@@ -561,6 +561,24 @@ function shortTag(a: Ability): string | null {
       return `革命0`;
     case "rev0FreeSummon":
       return `革命0召喚`;
+    case "noUntap":
+      return `アンタップしない`;
+    case "sinkalize":
+      return `シンカライズ`;
+    case "cryMax":
+      return `CRY-S-MAX`;
+    case "deckToGraveyard":
+      return `山札→墓地`;
+    case "needsCards":
+      return `${a.n}枚未満封印`;
+    case "lossReplaceEvolve":
+      return `敗北置換`;
+    case "leaveReplaceDiscard":
+      return `手札で身代わり`;
+    case "untapUnderOnLeave":
+      return `下をアンタップ`;
+    case "shieldCostReduce":
+      return `盾で軽減`;
     case "spell":
       return null;
   }
