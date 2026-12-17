@@ -25,6 +25,8 @@ export interface SidePublic {
   handCount: number;
   deckCount: number;
   shieldCount: number;
+  /** under 「ゲームに負けない」 (e.g. カツキング's 敗北回避) right now */
+  cannotLose?: boolean;
 }
 export interface PlayerView {
   me: PlayerId;
@@ -116,6 +118,7 @@ export function observe(s: GameState, me: PlayerId): PlayerView {
       handCount: pl.hand.length,
       deckCount: pl.deck.length,
       shieldCount: pl.shields.length,
+      ...(s.playerLocks.some((l) => l.player === p && l.kind === "cannotLose") ? { cannotLose: true } : {}),
     };
   };
   const all = [...side(0).battle, ...side(1).battle];

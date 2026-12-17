@@ -3,7 +3,7 @@
  * Battle-zone creatures protected by ジャストダイバー cannot be chosen by the opponent of their owner.
  */
 import { has } from "../abilities.js";
-import { currentPower, isProtected } from "../actions.js";
+import { currentPower, isEvolutionCard, isProtected, lacksCards } from "../actions.js";
 import { hasRace, spellFaceOf } from "../cards.js";
 import { activeCard, isSealed, other, type GameState, type PlayerId } from "../state.js";
 import type { Selector, Zone } from "./types.js";
@@ -48,6 +48,14 @@ export function matchesFilter(
 ): boolean {
   const card = s.instances[iid]!.card;
   if (f.notSelf && iid === source) return false;
+  if (f.types && !(f.types as string[]).includes(card.type)) return false;
+  if (f.evolution && !isEvolutionCard(card)) return false;
+  if (f.evolutionOrTamaseed && !isEvolutionCard(card) && card.type !== "tamaseed") return false;
+  if (f.costAtMostOwnMana && card.cost > s.players[owner].mana.length) return false;
+  if (f.maxCostOfRef !== undefined) {
+    const refIids = vars?.[f.maxCostOfRef] ?? [];
+    if (refIids.length === 0 || card.cost > Math.max(...refIids.map((r) => s.instances[r]!.card.cost))) return false;
+  }
   if (f.type === "spell") {
     const sf = spellFaceOf(card);
     if (!sf) return false;
@@ -79,6 +87,7 @@ export function matchesFilter(
     if (f.maxPower !== undefined && power > f.maxPower) return false;
     if (f.minPower !== undefined && power < f.minPower) return false;
     if (choosing && owner !== chooser && isProtected(s, c)) return false; // 相手に選ばれない (選ぶ効果のみ)
+    if (choosing && owner !== chooser && lacksCards(activeCard(s, iid), c)) return false; // モモキングダムX
     if (
       choosing &&
       owner !== chooser &&

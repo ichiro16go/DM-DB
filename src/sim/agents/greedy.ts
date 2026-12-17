@@ -297,10 +297,13 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
         }
 
         case "attack": {
-          const attacks = legal.filter((a): a is Extract<Action, { type: "attack" }> => a.type === "attack");
+          // A direct attack on a player with no shields who cannot lose achieves nothing (and with an untapping
+          // attacker such as CRY-S-MAX ジャオウガ it would never end): leave those out.
+          const pointlessFace = view.opponent.shieldCount === 0 && !!view.opponent.cannotLose;
+          const attacks = legal.filter((a): a is Extract<Action, { type: "attack" }> => a.type === "attack" && !(pointlessFace && a.target === "player"));
           // 「可能なら毎ターン攻撃する」 may leave no way to end the attack step: then attack with it
           const orAttack = () => first("endAttack") ?? attacks.sort((a, b) => atk(mine(b.attacker)) - atk(mine(a.attacker)))[0]!;
-          if (attacks.length === 0) return first("endAttack")!;
+          if (attacks.length === 0) return first("endAttack") ?? legal.find((a) => a.type === "attack")!;
           const mine = (iid: number) => view.self.battle.find((c) => c.iid === iid)!.card;
           const theirs = (iid: number) => view.opponent.battle.find((c) => c.iid === iid)!.card;
           const face = attacks.filter((a) => a.target === "player");

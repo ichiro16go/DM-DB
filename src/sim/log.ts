@@ -205,6 +205,13 @@ export function createEventFormatter() {
       case "gNeoSave":
         battleDestroyed.delete(e.iid);
         return [`      G-NEO進化：${name(s, e.iid)} のかわりに下のカード ${e.under.map((u) => name(s, u)).join("・")} ${MOVE_TO[e.to]}`];
+      case "lossReplaced":
+        return [`      敗北の置換：${name(s, e.by)} の上に ${name(s, e.iid)} を置いた`];
+      case "cryMax":
+        battleDestroyed.delete(e.iid);
+        return [
+          `      CRY-S-MAX：${name(s, e.iid)} のかわりに${e.shield !== undefined ? "シールド1つを墓地に置いた" : ` ${e.destroyed.map((d) => name(s, d)).join("・")} を破壊`}`,
+        ];
       case "leaveSave":
         battleDestroyed.delete(e.iid);
         return [`      身代わり：${name(s, e.iid)} のかわりに ${name(s, e.sacrifice)} を破壊（${who(e.player)}）`];

@@ -14,7 +14,11 @@ export type Trigger =
   | "toHyperspatial"
   | "ownGraveLeft"
   | "attack"
+  /** 自分の他の<文明>のクリーチャーが攻撃する時 (悪名き侵略 レッドアウト) */
+  | "ownOtherAttack"
   | "attackEnd"
+  /** このクリーチャーに含まれるカードが N 枚になった時 (conditionCount) */
+  | "stackReached"
   | "block"
   | "destroyed"
   | "shieldAdded"
@@ -35,7 +39,11 @@ export type Condition =
   | "fieldUnderAtLeast4"
   | "manaCivCount"
   | "ownShieldsBrokenLessThan2"
-  | "selfTappedAndNotExtraTurn";
+  | "selfTappedAndNotExtraTurn"
+  /** このクリーチャーがアンタップしていれば (グレイト“Ｓ-駆”) */
+  | "selfUntapped"
+  /** シビルカウント: 自分の<文明>のクリーチャーまたはタマシードが合計N以上 */
+  | "civElementCount";
 
 /** A sequence of steps, or "choose N of these modes" (modes may repeat when `repeat`). */
 export type Effect = Step[] | { chooseModes: number; repeat?: boolean; modes: Step[][] };
@@ -47,6 +55,16 @@ export interface Selector {
   owner: "self" | "opponent" | "any";
   filter?: {
     type?: "creature" | "spell";
+    /** any of these card types (「クリーチャーまたはタマシード」, 「デモニオ」 = creature or tamaseed) */
+    types?: ("creature" | "tamaseed")[];
+    /** only evolution creatures (「進化クリーチャー」) */
+    evolution?: boolean;
+    /** only evolution creatures or tamaseeds (終来王鬼 ジャオウガ) */
+    evolutionOrTamaseed?: boolean;
+    /** cost <= the cost of a previously selected card (「こうして表向きにしたカード以下のコスト」) */
+    maxCostOfRef?: Ref;
+    /** cost <= the number of cards in its owner's mana zone */
+    costAtMostOwnMana?: boolean;
     maxPower?: number;
     minPower?: number;
     maxCost?: number;
@@ -85,6 +103,12 @@ export type Step = (
       random?: boolean;
       /** chooser may see the candidate cards even in normally hidden zones (「相手の手札を見て」) */
       reveal?: boolean;
+      /** pick `count` per card in this variable (「こうして捨てたカード1枚につき、…を1体選び」) */
+      countOf?: Ref;
+      /** the picked cards' costs may total at most this (「コストの合計が6以下になるように」) */
+      totalCostMax?: number;
+      /** end the effect when nothing could be selected (「…を1枚マナゾーンに置く。そうしたら、…」) */
+      abortIfEmpty?: boolean;
     }
   | {
       op: "lookTop";
@@ -116,6 +140,15 @@ export type Step = (
   | { op: "gBreaker"; target: Ref; until: Until }
   | { op: "ignoreAbilities"; target: Ref; until: Until }
   | { op: "ifCiv"; ref: Ref; civs: Civ[] }
+  /** end the effect unless a card in `ref` matches (「こうしてパワー6000以上のクリーチャーを捨てたら」) */
+  | { op: "ifRef"; ref: Ref; filter: NonNullable<Selector["filter"]> }
+  /** 禁断スター進化: reveal from the top until a non-evolution card of the race, put it under the source; the rest are shuffled back */
+  | { op: "revealUntilUnder"; race: string }
+  /** put the top card of the deck under the source (モモキングダムX) */
+  | { op: "deckTopUnder" }
+  | { op: "shuffleDeck" }
+  /** 次の相手のターン中、相手はクリーチャーを max 体までしか出せない (キャンベロ) */
+  | { op: "limitOppCreatures"; max: number }
   | { op: "cannotLose"; until: Until }
   | { op: "draw" | "shieldFromDeck"; n: number }
   | { op: "manaFromDeck"; n: number; tapped?: boolean }
@@ -123,7 +156,14 @@ export type Step = (
   | { op: "manaEqualMana" }
   | { op: "castSelfSpell" }
   | { op: "mill"; n: number; player?: "self" | "opponent" }
-  | { op: "discard"; player: "self" | "opponent"; n: number; random: boolean }
+  | {
+      op: "discard";
+      player: "self" | "opponent";
+      n: number;
+      random: boolean;
+      /** 「それができなければ、このクリーチャーを破壊する」 (クミタテ・チュリス) */
+      orDestroySelf?: boolean;
+    }
   | { op: "battle"; target: Ref; fighter?: Ref }
   | { op: "power"; target: Ref; plus: number; until: Until }
   | { op: "speedAttacker"; target: Ref; until: Until }
