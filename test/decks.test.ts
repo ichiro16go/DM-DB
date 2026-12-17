@@ -90,9 +90,10 @@ describe("DeckStore", () => {
 describe("deck API", () => {
   let db: Database;
   let app: ReturnType<typeof createApp>;
+  const store = tmpStore();
   beforeAll(() => {
     db = buildFixtureDb().db;
-    app = createApp(db, { decks: new DeckStore(tmpStore()) });
+    app = createApp(db, { decks: new DeckStore(store) });
   });
   afterAll(() => db?.close());
   const req = (method: string, path: string, body?: unknown) =>
@@ -144,5 +145,16 @@ describe("deck API", () => {
   it("parses deck text", async () => {
     const r = await (await req("POST", "/api/decks/parse", { text: "4 A\n2 B\n超次元\n1 C" })).json();
     expect(r.cards).toEqual([card("A"), card("B", 2), { zone: "hyperspatial", name: "C", count: 1 }]);
+  });
+
+  it("serves the deck's synergy analysis and tells when it is stale", async () => {
+    const { deck, version } = await (
+      await req("POST", "/api/decks", { name: "分析", format: "original", cards: [card("ボルメテウス・サファイア・ドラゴン")] })
+    ).json();
+    expect((await req("GET", `/api/decks/${deck.id}/graph`)).status).toBe(404);
+    await store.putText(`deck-graphs/${deck.id}.json`, JSON.stringify({ deckId: deck.id, deckVersion: version, cards: [] }));
+    expect(await (await req("GET", `/api/decks/${deck.id}/graph`)).json()).toMatchObject({ stale: false, graph: { deckId: deck.id } });
+    await req("PUT", `/api/decks/${deck.id}`, { version, name: "分析2" });
+    expect(await (await req("GET", `/api/decks/${deck.id}/graph`)).json()).toMatchObject({ stale: true });
   });
 });

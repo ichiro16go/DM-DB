@@ -306,7 +306,8 @@ export function buildGraph(cardDb: DB, outPath: string, opts: { decklists?: Deck
       }
   });
   for (const p of pairs.values()) {
-    const cos = p.dot / (norm.get(p.a)! * norm.get(p.b)!);
+    // Cards seen in a single list have cosine 1 with everything in it: shrink by the evidence.
+    const cos = (p.dot / (norm.get(p.a)! * norm.get(p.b)!)) * (p.n / (p.n + 1));
     edges.add(cardNode(p.a), cardNode(p.b), "cooccur", cos, `${p.n}リストで同時採用`);
   }
 

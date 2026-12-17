@@ -92,6 +92,12 @@ export interface Suggestion {
   reasons: string[];
 }
 
+export interface CardLink {
+  score: number;
+  text: string;
+  kind: string;
+}
+
 export interface LearnedStats {
   minGames: number;
   pairs: number;
@@ -109,6 +115,8 @@ export class SynergyGraph {
   /** smoothed simulated win rate per card id (only cards with enough games) */
   readonly cardWinRate = new Map<number, number>();
   learned: LearnedStats = { minGames: 0, pairs: 0, cards: 0 };
+  /** graph_meta.built_at (null for graphs assembled in memory) */
+  builtAt: string | null = null;
 
   static open(path: string, opts: { learnedMinGames?: number } = {}): SynergyGraph {
     const db = new Database(path, { readonly: false, fileMustExist: true });
@@ -138,6 +146,7 @@ export class SynergyGraph {
       evidence: string | null;
     }>)
       g.addEdge(e.src, e.dst, e.type, e.weight, e.evidence);
+    g.builtAt = (db.prepare("SELECT value FROM graph_meta WHERE key = 'built_at'").get() as { value: string } | undefined)?.value ?? null;
     g.loadLearned(db, opts.learnedMinGames ?? 20);
     g.finish();
     return g;
@@ -343,10 +352,34 @@ export class SynergyGraph {
 
   /** Up to `limit` short paths from any seed to `target`: direct, through one concept node, or through a card that names (or is played with) both. */
   explain(seeds: number[], target: number, limit = 3): string[] {
+    const found = this.links(seeds, target);
+    found.sort((a, b) => b.score - a.score);
+    return [...new Set(found.map((f) => f.text))].slice(0, limit);
+  }
+
+  /**
+   * Links between two cards (unsorted, see links()). `kind` is the direct edge type, the concept
+   * node's kind (race / kw / theme / arch) for a path through a concept, or names / cooccur for a
+   * path through a third card.
+   */
+  relate(a: number, b: number): CardLink[] {
+    const i = this.byCard.get(a);
+    const j = this.byCard.get(b);
+    return i === undefined || j === undefined ? [] : this.links([i], j);
+  }
+
+  /** Edges of a card with the node at the other end (for aggregating concepts such as themes). */
+  neighbors(cardId: number): { node: GraphNode; type: string; weight: number; evidence: string | null }[] {
+    const i = this.byCard.get(cardId);
+    if (i === undefined) return [];
+    return this.adj[i]!.map((e) => ({ node: this.nodes[e.to]!, type: e.type, weight: e.w, evidence: e.evidence }));
+  }
+
+  private links(seeds: number[], target: number): CardLink[] {
     const CARD_BRIDGE = new Set(["names", "cooccur"]);
     const SAME_ROLE = new Set(["has_kw", "enables", "pays_off"]);
     const t = this.nodes[target]!;
-    const found: { score: number; text: string }[] = [];
+    const found: CardLink[] = [];
     const targetEdges = new Map<number, Edge[]>();
     for (const e of this.adj[target]!) targetEdges.set(e.to, [...(targetEdges.get(e.to) ?? []), e]);
     for (const s of seeds) {
@@ -354,7 +387,7 @@ export class SynergyGraph {
       for (const e of this.adj[s]!) {
         const via = this.nodes[e.to]!;
         if (e.to === target) {
-          found.push({ score: 10 * (TYPE_WEIGHT[e.type] ?? 1) * e.w, text: this.describe(sn, e, t) });
+          found.push({ score: 10 * (TYPE_WEIGHT[e.type] ?? 1) * e.w, text: this.describe(sn, e, t), kind: e.type });
           continue;
         }
         // card–card–card paths only when the middle card names both, or both are played with it
@@ -371,12 +404,11 @@ export class SynergyGraph {
             viaCard && e.type === "names" && back.type === "names" && !e.out && !back.out
               ? `《${via.label}》が《${sn.label}》と《${t.label}》の両方を名指し${e.evidence ? `「${e.evidence}」` : ""}`
               : `${this.describe(sn, e, via)} → ${this.describe(t, back, via)}`;
-          found.push({ score, text });
+          found.push({ score, text, kind: viaCard ? e.type : via.kind });
         }
       }
     }
-    found.sort((a, b) => b.score - a.score);
-    return [...new Set(found.map((f) => f.text))].slice(0, limit);
+    return found;
   }
 
   /** Edges of a card grouped for display (the card's "profile" in the graph). */
