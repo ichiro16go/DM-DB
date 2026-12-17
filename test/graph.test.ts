@@ -252,6 +252,7 @@ describe("learn", () => {
     expect(db.prepare("SELECT games, wins FROM learned_card WHERE card_id = 10").get()).toEqual({ games: 4, wins: 2.5 });
     expect(db.prepare("SELECT games, wins FROM learned_pair WHERE a = 20 AND b = 21").get()).toEqual({ games: 4, wins: 1.5 });
     db.close();
+    expect(SynergyGraph.open(path).learnedAt).toMatch(/^\d{4}-/); // deck analyses recompute when it changes
   });
 });
 

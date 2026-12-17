@@ -318,7 +318,7 @@ export function buildGraph(cardDb: DB, outPath: string, opts: { decklists?: Deck
   const nodeCounts: Record<string, number> = {};
   const edgeCounts: Record<string, number> = {};
   db.transaction(() => {
-    db.exec("DELETE FROM nodes; DELETE FROM edges; DELETE FROM graph_meta;");
+    db.exec("DELETE FROM nodes; DELETE FROM edges; DELETE FROM graph_meta WHERE key != 'learned_at';");
     const insN = db.prepare("INSERT INTO nodes (id, kind, label, card_id, attrs) VALUES (?, ?, ?, ?, ?)");
     for (const [id, n] of nodes) {
       insN.run(id, n.kind, n.label, n.cardId, JSON.stringify(n.attrs));

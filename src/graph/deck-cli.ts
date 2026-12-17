@@ -3,7 +3,8 @@
  *
  *   npm run deck-graph -- [--store=gs://bucket/data] [--deck=<id>] [--dry-run] [--show]
  *
- * Reads decks/<id>.json, writes deck-graphs/<id>.json (only when the deck or the graph changed).
+ * Reads decks/<id>.json, writes deck-graphs/<id>.json (only when the deck or the graph, built or
+ * learned, changed).
  * --dry-run  compute and print a summary, write nothing
  * --show     print every card and the top relations, not just the summary
  * Needs the graph (npm run graph:build) and, for decks that are tournament lists, the card DB: those
@@ -94,12 +95,12 @@ async function main() {
     const key = `${DECK_GRAPH_PREFIX}${id}.json`;
     const cur = await store.getText(key);
     const prev = cur ? (JSON.parse(cur.text) as DeckGraph) : null;
-    if (!dryRun && prev && prev.deckVersion === version && prev.graphBuiltAt === g.builtAt) {
+    if (!dryRun && prev && prev.deckVersion === version && prev.graphBuiltAt === g.builtAt && prev.graphLearnedAt === g.learnedAt) {
       skipped++;
       continue;
     }
     const own = ownLists(deck, lists);
-    const r = { ...analyzeDeck(own.length ? graphWithout(own) : g, deck, version, own), graphBuiltAt: g.builtAt };
+    const r = { ...analyzeDeck(own.length ? graphWithout(own) : g, deck, version, own), graphBuiltAt: g.builtAt, graphLearnedAt: g.learnedAt };
     console.log(summary(r, flag("show")) + "\n");
     if (dryRun) continue;
     try {

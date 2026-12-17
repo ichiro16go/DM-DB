@@ -115,8 +115,9 @@ export class SynergyGraph {
   /** smoothed simulated win rate per card id (only cards with enough games) */
   readonly cardWinRate = new Map<number, number>();
   learned: LearnedStats = { minGames: 0, pairs: 0, cards: 0 };
-  /** graph_meta.built_at (null for graphs assembled in memory) */
+  /** graph_meta.built_at / learned_at (null for graphs assembled in memory, or never learned) */
   builtAt: string | null = null;
+  learnedAt: string | null = null;
 
   static open(path: string, opts: { learnedMinGames?: number } = {}): SynergyGraph {
     const db = new Database(path, { readonly: false, fileMustExist: true });
@@ -146,7 +147,9 @@ export class SynergyGraph {
       evidence: string | null;
     }>)
       g.addEdge(e.src, e.dst, e.type, e.weight, e.evidence);
-    g.builtAt = (db.prepare("SELECT value FROM graph_meta WHERE key = 'built_at'").get() as { value: string } | undefined)?.value ?? null;
+    const meta = (key: string) => (db.prepare("SELECT value FROM graph_meta WHERE key = ?").get(key) as { value: string } | undefined)?.value ?? null;
+    g.builtAt = meta("built_at");
+    g.learnedAt = meta("learned_at");
     g.loadLearned(db, opts.learnedMinGames ?? 20);
     g.finish();
     return g;

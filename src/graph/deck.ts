@@ -39,6 +39,8 @@ export interface DeckGraph {
   deckName: string;
   deckVersion: string;
   graphBuiltAt: string | null;
+  /** when simulation results were last added to the graph */
+  graphLearnedAt: string | null;
   /** tournament lists left out of the graph because they are this deck (see ownLists) */
   excludedLists: string[];
   computedAt: string;
@@ -154,6 +156,7 @@ export function analyzeDeck(g: SynergyGraph, deck: Deck, deckVersion: string, ex
     deckName: deck.name,
     deckVersion,
     graphBuiltAt: g.builtAt,
+    graphLearnedAt: g.learnedAt,
     excludedLists,
     computedAt: new Date().toISOString(),
     cards: outCards,

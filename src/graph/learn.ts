@@ -71,6 +71,7 @@ export function learnFromGames(graphPath: string, records: GameRecord[]): LearnR
         "INSERT INTO learned_pair (a, b, games, wins) VALUES (?, ?, ?, ?) ON CONFLICT(a, b) DO UPDATE SET games = games + excluded.games, wins = wins + excluded.wins",
       );
       for (const p of pairs.values()) upP.run(p.a, p.b, p.games, p.wins);
+      db.prepare("INSERT OR REPLACE INTO graph_meta (key, value) VALUES ('learned_at', ?)").run(new Date().toISOString());
     })();
   } finally {
     db.close();
