@@ -424,7 +424,7 @@ describe.skipIf(!hasDb)("赤黒邪王門 simulator support", () => {
     g.step({ type: "useCounter", iid: jIid });
 
     // Choose bigIid from milled 4 (auto or pick), then choose atkIid to battle
-    while ((s.phase as string) === "effect") {
+    while (g.state.phase === "effect") {
       const acts = legalActions(s);
       const pickBig = acts.find((a) => a.type === "pick" && a.iid === bigIid);
       const pickAtk = acts.find((a) => a.type === "pick" && a.iid === atkIid);

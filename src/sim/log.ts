@@ -13,6 +13,7 @@ import { cardOf, other, type GameState, type PlayerId } from "./state.js";
 export const END_REASON_LABEL = {
   directAttack: "とどめ（ダイレクトアタック）",
   deckOut: "山札切れ",
+  specialWin: "特殊勝利",
   turnLimit: "上限ターン数",
   loopLimit: "能力の連鎖が上限",
 } as const;
@@ -82,7 +83,17 @@ export function createEventFormatter() {
         return [`  マナチャージ ${name(s, e.iid)}${e.tapped ? "（タップして置く）" : ""}`];
       case "summon": {
         const c = cardOf(s, e.iid);
-        const prefix = e.ddd ? "  D・D・D " : e.fromMana ? "  マナ召喚 " : "  召喚 ";
+        const prefix = e.ddd
+          ? "  D・D・D "
+          : e.invasion
+            ? "  侵略 "
+            : e.fromMana
+              ? "  マナ召喚 "
+              : e.fromHyperspatial
+                ? "  超次元召喚 "
+                : e.mugetsu
+                  ? "  無月の門 "
+                  : "  召喚 ";
         const evo = e.on !== undefined ? `（${name(s, e.on)} の上に進化）` : "";
         return [
           `${prefix}${name(s, e.iid)}${evo}${abilitiesLabel(c)}（${civLabel(c.civs)}・コスト${c.cost}・パワー${c.power}）← マナ ${manaLabel(s, e.mana)} をタップ`,
@@ -91,6 +102,20 @@ export function createEventFormatter() {
       case "playCastle": {
         const c = cardOf(s, e.iid);
         return [`  G城 ${name(s, e.iid)}（${civLabel(c.civs)}・コスト${c.cost}）を表向きでシールド化 ← マナ ${manaLabel(s, e.mana)} をタップ`];
+      }
+      case "playElement": {
+        const c = cardOf(s, e.iid);
+        const kindLabel = c.type === "field" ? "フィールド" : "タマシード";
+        return [`  ${kindLabel} ${name(s, e.iid)}（${civLabel(c.civs)}・コスト${c.cost}）を配置 ← マナ ${manaLabel(s, e.mana)} をタップ`];
+      }
+      case "pandoraShift": {
+        return [`  パンドラ・シフト ${name(s, e.iid)} → 超次元ゾーン ← マナ ${manaLabel(s, e.mana)} をタップ`];
+      }
+      case "seal": {
+        return [e.unseal ? `      封印解除：${name(s, e.iid)} の封印を${e.count}つ墓地へ` : `      封印：${name(s, e.iid)} に封印を${e.count}つ付ける`];
+      }
+      case "skipTurn": {
+        return [`      ターンスキップ！（${who(e.player)} のターンの残りをとばす）`];
       }
       case "revChange":
         return [`    革命チェンジ：${name(s, e.from)} ⇄ ${name(s, e.to)}（${who(e.player)}）`];
@@ -115,13 +140,7 @@ export function createEventFormatter() {
         const spellCivs = civLabel(sf ? sf.civs : c.civs);
         const spellCost = sf ? sf.cost : c.cost;
         const freeLabel =
-          e.reason === "oniEnd"
-            ? "鬼エンド"
-            : e.reason === "mlb"
-              ? "メガ・ラスト・バースト"
-              : e.reason === "mekraid"
-                ? "メクレイド"
-                : "S・トリガー";
+          e.reason === "oniEnd" ? "鬼エンド" : e.reason === "mlb" ? "メガ・ラスト・バースト" : e.reason === "mekraid" ? "メクレイド" : "S・トリガー";
         return [
           e.free
             ? `    ${who(e.player)} が ${spellName} を唱える（${freeLabel}、コストなし）`
@@ -151,15 +170,27 @@ export function createEventFormatter() {
                 ? "は「スピードアタッカー」を得る"
                 : e.kind === "skipUntap"
                   ? "はアンタップしない"
-                  : e.kind === "cannotAttack"
-                    ? "は攻撃できない"
-                    : "はブロックできない"
+                  : e.kind === "untargetableByOppSpell"
+                    ? "は呪文によって相手に選ばれない"
+                    : e.kind === "gBreaker"
+                      ? "は「G・ブレイカー」を得る"
+                      : e.kind === "ignoreAbilities"
+                        ? "は能力を無視される"
+                        : e.kind === "cannotAttack"
+                          ? "は攻撃できない"
+                          : "はブロックできない"
           }`,
         ];
       case "hyper":
         return [`      Zラッシュ：${name(s, e.iid)} がハイパーモード解放`];
       case "lock":
-        return [`      ${who(e.player)} は呪文を唱えられない`];
+        return [
+          `      ${who(e.player)} は${
+            e.kind === "cannotCastSpells" ? "呪文を唱えられない" : e.kind === "attackBlockLimit" ? "攻撃・ブロック回数制限" : "ゲームに負けない"
+          }`,
+        ];
+      case "extraTurn":
+        return [`      ${who(e.player)} の追加ターンを獲得！`];
       case "costDiscount":
         return [`      ${who(e.player)} の次の${e.civs ? `${civLabel(e.civs)}` : ""}召喚コスト -${e.amount}`];
       case "trigger":

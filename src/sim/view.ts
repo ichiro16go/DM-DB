@@ -69,6 +69,8 @@ function promptView(s: GameState, me: PlayerId): PromptView | null {
       return { type: "optional", source: src!, what: pr.what };
     case "mode":
       return { type: "mode", source: src!, options: pr.options, left: pr.left };
+    case "choosePlayer":
+      return { type: "mode", source: src!, options: 2, left: 1 };
     case "pick":
       return {
         type: "pick",

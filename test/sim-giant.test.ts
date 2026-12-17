@@ -339,7 +339,7 @@ describe.skipIf(!hasDb)("青緑ジャイアント simulator support", () => {
     s.instances[p1Atk]!.card = vanilla("p1a", ["火"], 4, 5000);
     p1.battle.push({ iid: p1Atk, tapped: false, enteredTurn: 0 });
     // Finish p0 breakShield then attack from p1
-    while ((s.phase as string) === "breakShield") g.step({ type: "breakShield", index: 0 });
+    while (g.state.phase === "breakShield") g.step({ type: "breakShield", index: 0 });
     s.active = 1;
     s.decider = 1;
     s.phase = "attack";
@@ -398,7 +398,7 @@ describe.skipIf(!hasDb)("青緑ジャイアント simulator support", () => {
     expect(effectiveCreaturePayment(s, 0, yukimura).cost).toBe(0);
     g.step(yActs[0]!);
     // Enter trigger: up to 3 creatures mana→hand (skip/pick), up to 3 hand→mana tapped (skip)
-    while ((s.phase as string) === "effect") {
+    while (g.state.phase === "effect") {
       const done = legalActions(s).find((a) => a.type === "donePicking");
       g.step(done ?? legalActions(s)[0]!);
     }

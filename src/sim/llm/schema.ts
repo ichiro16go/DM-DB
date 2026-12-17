@@ -234,7 +234,9 @@ const NULL_STEP: Omit<FlatStep, "op"> = {
 
 const LLM_OPS = new Set<string>(STEP_OPS);
 const LLM_KINDS = new Set<string>(ABILITY_KINDS);
+const LLM_ZONES = new Set<string>(["battle", "hand", "mana", "graveyard", "shield", "deck"]);
 const LLM_TRIGGERS = new Set<string>(["enter", "attack", "block", "destroyed", "turnStart", "turnEnd"]);
+const LLM_UNTILS = new Set<string>(["endOfTurn", "nextOwnTurn"]);
 type LlmStep = Extract<Step, { op: (typeof STEP_OPS)[number] }>;
 
 const stepsOf = (e: Effect): Step[] => (Array.isArray(e) ? e : e.modes.flat());
@@ -247,7 +249,7 @@ const stepsOf = (e: Effect): Step[] => (Array.isArray(e) ? e : e.modes.flat());
 export function expressible(abilities: Ability[]): boolean {
   return abilities.every((a) => {
     if (!LLM_KINDS.has(a.kind)) return false;
-    if (a.kind === "triggered" && !LLM_TRIGGERS.has(a.when)) return false;
+    if (a.kind === "triggered" && (!LLM_TRIGGERS.has(a.when) || a.optional)) return false;
     const keys = new Set(["kind", ...(ABILITY_KEYS[a.kind] ?? [])]);
     if (Object.entries(a).some(([k, v]) => v !== undefined && !keys.has(k))) return false;
     if (a.kind === "spell" || a.kind === "triggered" || a.kind === "superBonus") return stepsOf(a.effect).every(stepExpressible);
@@ -284,7 +286,9 @@ function stepExpressible(st: Step): boolean {
   if (!LLM_OPS.has(st.op)) return false;
   const keys = new Set(["op", "optional", ...(STEP_KEYS[st.op] ?? ["target"])]);
   if (Object.entries(st).some(([k, v]) => v !== undefined && !keys.has(k))) return false;
-  if (st.op === "select") return Object.entries(st.from.filter ?? {}).every(([k, v]) => v === undefined || FILTER_KEYS.has(k));
+  if (st.op === "select")
+    return LLM_ZONES.has(st.from.zone) && Object.entries(st.from.filter ?? {}).every(([k, v]) => v === undefined || FILTER_KEYS.has(k));
+  if (st.op === "power" || st.op === "cannotAttack") return LLM_UNTILS.has(st.until);
   return true;
 }
 
@@ -294,11 +298,12 @@ function fromStep(step: Step): FlatStep {
   const f: FlatStep = { ...NULL_STEP, op: st.op, optional: st.optional ?? null };
   switch (st.op) {
     case "select": {
+      if (!LLM_ZONES.has(st.from.zone)) throw new ConversionError(`変換の形で表せないゾーン: ${st.from.zone}`);
       const x = st.from.filter ?? {};
       return {
         ...f,
         as: st.as,
-        zone: st.from.zone,
+        zone: st.from.zone as FlatStep["zone"],
         owner: st.from.owner,
         cardType: x.type ?? null,
         maxPower: x.maxPower ?? null,
@@ -321,9 +326,11 @@ function fromStep(step: Step): FlatStep {
     case "discard":
       return { ...f, player: st.player, n: st.n, random: st.random };
     case "power":
-      return { ...f, target: st.target, plus: st.plus, until: st.until };
+      if (!LLM_UNTILS.has(st.until)) throw new ConversionError(`変換の形で表せない期限: ${st.until}`);
+      return { ...f, target: st.target, plus: st.plus, until: st.until as FlatStep["until"] };
     case "cannotAttack":
-      return { ...f, target: st.target, until: st.until, alsoBlock: st.alsoBlock ?? null };
+      if (!LLM_UNTILS.has(st.until)) throw new ConversionError(`変換の形で表せない期限: ${st.until}`);
+      return { ...f, target: st.target, until: st.until as FlatStep["until"], alsoBlock: st.alsoBlock ?? null };
     default:
       return { ...f, target: st.target };
   }
@@ -346,7 +353,7 @@ export function toOutputShape(abilities: Ability[], unsupported: string[] = []):
   return {
     abilities: abilities.map((a): FlatAbility => {
       if (!LLM_KINDS.has(a.kind)) throw new ConversionError(`変換の形で表せない能力: ${a.kind}`);
-      const base = { ...NULL_ABILITY, kind: a.kind as FlatAbility["kind"] };
+      const base: FlatAbility = { ...NULL_ABILITY, kind: a.kind as FlatAbility["kind"] };
       const eff = (e: Effect) =>
         Array.isArray(e) ? { steps: e.map(fromStep) } : { chooseModes: e.chooseModes, repeat: !!e.repeat, modes: e.modes.map((m) => m.map(fromStep)) };
       switch (a.kind) {
@@ -408,9 +415,10 @@ function canonEffect(e: Effect): Effect {
       if (st.op === "select") {
         map.set(st.as, `v${map.size + 1}`);
         s.as = map.get(st.as);
-        // in the battle zone everything is a creature: 「クリーチャー」 adds nothing
-        if (st.from.zone === "battle" && st.from.filter?.type === "creature") {
-          const { type: _t, ...rest } = st.from.filter;
+        // in the battle zone everything is a creature: 「クリーチャー」 adds nothing; empty filter {} also adds nothing
+        if (st.from.filter) {
+          const rest = { ...st.from.filter };
+          if (st.from.zone === "battle" && rest.type === "creature") delete rest.type;
           s.from = Object.keys(rest).length ? { ...st.from, filter: rest } : { zone: st.from.zone, owner: st.from.owner };
         }
       } else if ("target" in st && st.target !== "self") s.target = map.get(st.target) ?? st.target;

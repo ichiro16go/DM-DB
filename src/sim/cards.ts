@@ -31,7 +31,7 @@ export interface SimCard {
   civs: Civ[]; // empty = 無色 (no civ needed to pay)
   cost: number;
   power: number;
-  type: "creature" | "spell" | "gCastle"; // spells & gCastles have power 0; twinpact has type "creature" + spellFace
+  type: "creature" | "spell" | "gCastle" | "field" | "tamaseed"; // spells, gCastles, fields, tamaseeds have power 0; twinpact has type "creature" | "tamaseed" + spellFace
   abilities: Ability[];
   /** the printed ability lines (for records) */
   text?: string[];
@@ -97,6 +97,7 @@ export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean;
   if (c.faces.length === 2) {
     const [f0, f1] = c.faces;
     const isC0 = !!f0 && /クリーチャー/.test(f0.type) && !/進化/.test(f0.type);
+    const isT0 = !!f0 && f0.type === "タマシード";
     const isS1 = !!f1 && f1.type === "呪文";
     const isC1 = !!f1 && /クリーチャー/.test(f1.type) && !/進化/.test(f1.type);
     if (isC0 && isC1 && f0.name && f0.name === f1.name) {
@@ -127,8 +128,8 @@ export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean;
         },
       };
     }
-    if (!isC0 || !isS1) {
-      throw new UnsupportedCardError(`《${c.name}》は使えません（通常のクリーチャー・呪文・ツインパクト・超化獣のみ）`);
+    if ((!isC0 && !isT0) || !isS1) {
+      throw new UnsupportedCardError(`《${c.name}》は使えません（通常のクリーチャー・タマシード・呪文・ツインパクト・超化獣のみ）`);
     }
     const p0 = parseCardText(f0.abilities, false);
     const p1 = parseCardText(f1.abilities, true);
@@ -138,7 +139,7 @@ export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean;
     }
     const cCost = f0.cost ?? c.minCost;
     const sCost = f1.cost ?? null;
-    if (cCost === null || sCost === null || f0.power === null) {
+    if (cCost === null || sCost === null || (isC0 && f0.power === null)) {
       throw new UnsupportedCardError(`《${c.name}》はコストかパワーが不明です`);
     }
     const allCivs = c.civs.filter(isCiv);
@@ -150,8 +151,8 @@ export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean;
       name: c.name,
       civs: allCivs,
       cost: cCost,
-      power: f0.power,
-      type: "creature",
+      power: isT0 ? 0 : f0.power!,
+      type: isT0 ? "tamaseed" : "creature",
       abilities: p0.abilities,
       ...(f0.races?.length ? { races: f0.races } : {}),
       text: [...f0.abilities, "— 呪文面 —", ...f1.abilities],
@@ -170,10 +171,14 @@ export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean;
   const f = c.faces[0];
   const isSpell = !!f && f.type === "呪文";
   const isGCastle = !!f && f.type === "G城";
+  const isField = !!f && /フィールド/.test(f.type);
+  const isTamaseed = !!f && f.type === "タマシード";
   const isEvo = !!f && /進化/.test(f.type) && /クリーチャー/.test(f.type);
   const isCreature = !!f && /クリーチャー/.test(f.type);
-  if (!f || c.faces.length !== 1 || (!isSpell && !isGCastle && !isCreature))
-    throw new UnsupportedCardError(`《${c.name}》は使えません（通常のクリーチャー・進化クリーチャー・呪文・G城・ツインパクト・超化獣のみ）`);
+  if (!f || c.faces.length !== 1 || (!isSpell && !isGCastle && !isField && !isTamaseed && !isCreature))
+    throw new UnsupportedCardError(
+      `《${c.name}》は使えません（通常のクリーチャー・進化クリーチャー・タマシード・フィールド・呪文・G城・ツインパクト・超化獣のみ）`,
+    );
   const parsed = parseCardText(f.abilities, isSpell);
   let abilities = parsed.abilities;
   let effects: SimCard["effects"];
@@ -186,14 +191,15 @@ export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean;
   }
   if (isEvo && !abilities.some((a) => a.kind === "evo") && !opts.ignoreAbilities)
     throw new UnsupportedCardError(`《${c.name}》は未対応の進化条件を持ちます`);
-  if (c.minCost === null || (!isSpell && !isGCastle && f.power === null)) throw new UnsupportedCardError(`《${c.name}》はコストかパワーが不明です`);
+  const isNonPower = isSpell || isGCastle || isField || isTamaseed;
+  if (c.minCost === null || (!isNonPower && f.power === null)) throw new UnsupportedCardError(`《${c.name}》はコストかパワーが不明です`);
   return {
     id: String(c.id),
     name: c.name,
     civs: c.civs.filter(isCiv),
     cost: c.minCost,
-    power: isSpell || isGCastle ? 0 : f.power!,
-    type: isSpell ? "spell" : isGCastle ? "gCastle" : "creature",
+    power: isNonPower ? 0 : f.power!,
+    type: isSpell ? "spell" : isGCastle ? "gCastle" : isField ? "field" : isTamaseed ? "tamaseed" : "creature",
     abilities,
     ...(f.races?.length ? { races: f.races } : {}),
     text: f.abilities,

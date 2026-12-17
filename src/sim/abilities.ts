@@ -8,7 +8,7 @@
 import type { Civ } from "./cards.js";
 import type { Condition, Effect, Trigger } from "./effects/types.js";
 
-export type GrantedKeyword = "speedAttacker" | "slayer" | "blocker" | "wBreaker";
+export type GrantedKeyword = "speedAttacker" | "slayer" | "blocker" | "wBreaker" | "tBreaker";
 
 export type Ability =
   | { kind: "blocker" }
@@ -41,10 +41,16 @@ export type Ability =
       costOverMana?: boolean;
       oppTurnOnly?: boolean;
       nonSummonOnly?: boolean;
+      fromNonHandOnly?: boolean;
+      includeNonCreature?: boolean;
+      triggerRace?: string;
+      summonOnly?: boolean;
       oncePerTurn?: boolean;
-      oncePerGame?: "finalDeclaration";
+      oncePerGame?: "finalDeclaration" | "mugetsu99";
       condition?: Condition;
       conditionRace?: string;
+      conditionCiv?: Civ;
+      conditionCount?: number;
     }
   /** 超魂X: when underneath a creature (evolution), grants its abilities to the top creature */
   | { kind: "hyperSoulX" }
@@ -57,8 +63,8 @@ export type Ability =
       fromNonHandOnly?: boolean;
       to: "mana" | "graveyard";
     }
-  /** 条件付きスピードアタッカー (鬼星の絆 フウジン天＆ライジン天) */
-  | { kind: "conditionalSa"; when: "oppNoShields" }
+  /** 条件付きスピードアタッカー (鬼星の絆 フウジン天＆ライジン天 / キューブリック) */
+  | { kind: "conditionalSa"; when: "oppNoShields" | "manaCivCount"; civ?: Civ; count?: number }
   /** 相手はシールドゾーンにカードを置けない */
   | { kind: "noOppShieldAdd"; turn: "oppTurn" | "any" }
   /** G・ストライク: when broken, may choose an opponent creature: it cannot attack this turn */
@@ -81,8 +87,8 @@ export type Ability =
   | { kind: "ignoreCannotAttack" }
   /** Zラッシュ: when any shield leaves, enters hyper mode until the start of owner's next turn */
   | { kind: "zRush" }
-  /** 常在呪文ロック: opponent cannot cast spells (optionally cost <= maxCost) */
-  | { kind: "lockOppSpells"; maxCost?: number }
+  /** 常在呪文ロック: opponent cannot cast spells (optionally cost <= maxCost or excluding a civ) */
+  | { kind: "lockOppSpells"; maxCost?: number; excludeCiv?: Civ }
   /** 鬼タイム：自分と相手のシールドの数が合計6つ以下なら発揮する常在能力 */
   | { kind: "oniTime"; scope: "self" | "ownCivs"; civs?: Civ[]; power?: number; grants?: GrantedKeyword[]; sasageru?: number }
   /** 鬼エンド：シールドが1つもないプレイヤーがいれば発揮する常在能力 */
@@ -118,7 +124,49 @@ export type Ability =
   /** バトル肩代わり (銀河竜 ゴルファンタジスタ) */
   | { kind: "battleRedirect"; race: string }
   /** 各ターン回数制限ロック (一音の妖精 / クリン・ラビィ等) */
-  | { kind: "oppLimit"; what: "spell" | "creature"; max: number; requiresEvo?: boolean };
+  | { kind: "oppLimit"; what: "spell" | "creature"; max: number; requiresEvo?: boolean }
+  /** 卍 新世壊 卍: 自分の魔導具呪文を唱えた後、墓地のかわりにこのフィールドの下に置いて1ドロー */
+  | { kind: "fieldUnderOnCast"; race: string }
+  /** 卍 新世壊 卍: 呪文ロックを無視して魔導具・ドルスザク呪文を唱えられる */
+  | { kind: "ignoreSpellLocks"; races: string[] }
+  /** 無月の門系 (夢幻無月の門 / 無月の門・絶) */
+  | { kind: "mugetsu"; trigger: "madoguPlay" | "eachTurnEnd"; count: number }
+  /** このクリーチャーは呪文によって相手に選ばれない (ガル・ラガンザーク) */
+  | { kind: "untargetableByOppSpell" }
+  /** 山札の最後の1枚を引いて負ける時、かわりに勝つ (シャコガイル) */
+  | { kind: "winOnDeckOut" }
+  /** 相手のターンのはじめに、相手はマナをmax枚までしかアンタップできない (ガ・リュザーク) */
+  | { kind: "oppManaUntapLimit"; max: number }
+  /** 自己コスト軽減 (モモミーズ'22: 墓地に非クリーチャー4枚以上で-90 / ジョランド: 自分のエレメント1つにつき-1) */
+  | { kind: "selfCostReduce"; amount: number; when: "graveNonCreatureCount" | "perOwnElement"; count?: number }
+  /** 侵略 / S級侵略 (レッドゾーンF / ブラックゾーン / バイオレットゾーン) */
+  | { kind: "invasion"; civs: Civ[]; race: string; zones: ("hand" | "graveyard" | "hyperspatial")[] }
+  /** 攻撃中、相手はG・ストライクを使えない (レッドゾーンF) */
+  | { kind: "blockGStrikeWhileAttacking" }
+  /** パンドラ・シフト (超次元の王家) */
+  | { kind: "pandoraShift"; cost: number; civs: Civ[] }
+  /** 超次元ゾーンから召喚可能 (超次元の王家) */
+  | { kind: "summonFromHyperspatial" }
+  /** 龍装者 バルチュリス: 2度目の攻撃宣言時に手札にあれば攻撃後にタダ出し */
+  | { kind: "balchuris" }
+  /** ササゲールN: ディスペクター召喚時に破壊してコストN軽減 */
+  | { kind: "sasageru"; amount: number }
+  /** B・A・D N: コストN軽減して召喚、ターン終了時に破壊 */
+  | { kind: "bad"; amount: number }
+  /** B・A・D・S N: 呪文コストN軽減して詠唱、手札1枚捨て */
+  | { kind: "bads"; amount: number }
+  /** 指定種族にスピードアタッカー付与 (ジョランド) */
+  | { kind: "auraSpeedAttacker"; races: string[] }
+  /** G・ブレイカー: 相手盾全ブレイク＋攻撃後に自盾全ブレイク */
+  | { kind: "gBreaker" }
+  /** 相手のクリーチャーは出たターン、攻撃できない (進封せし大悪魔) */
+  | { kind: "oppCannotAttackEnteredTurn" }
+  /** 革命2: 自盾2以下ならシールドから手札に加える時S・トリガー付与 (カツキング) */
+  | { kind: "rev2ShieldTrigger" }
+  /** 革命0: 自盾0なら常在パワー+＆キーワード付与 (カツキング) */
+  | { kind: "rev0Static"; power?: number; grants?: GrantedKeyword[] }
+  /** 革命0: シールドから手札に加えた時、自盾0ならコストを支払わずに召喚 (ライバック) */
+  | { kind: "rev0FreeSummon" };
 
 export type AbilityKind = Ability["kind"];
 
@@ -190,8 +238,16 @@ export const ABILITY_TABLE: Rule[] = [
     make: () => ({ kind: "enterReplace", turn: "any", fromNonHandOnly: true, to: "mana" }),
   },
   {
+    re: /^相手のターンに相手のクリーチャーが召喚以外の方法で出る時、かわりにそのクリーチャーを墓地に置く。$/,
+    make: () => ({ kind: "enterReplace", turn: "oppTurn", nonSummonOnly: true, to: "graveyard" }),
+  },
+  {
     re: /^相手のシールドがなければ、このクリーチャーに「スピードアタッカー」を与える。$/,
     make: () => ({ kind: "conditionalSa", when: "oppNoShields" }),
+  },
+  {
+    re: /^自分のマナゾーンに(光|水|闇|火|自然)のカードが(\d+)枚以上あれば、このクリーチャーに「スピードアタッカー」を与える。$/,
+    make: (m) => ({ kind: "conditionalSa", when: "manaCivCount", civ: m[1] as Civ, count: Number(m[2]) }),
   },
   {
     re: /^相手のターン中、相手はシールドゾーンにカードを置けない。$/,
@@ -219,6 +275,10 @@ export const ABILITY_TABLE: Rule[] = [
   {
     re: /^相手はコスト(\d+)以下の呪文を唱えられない。$/,
     make: (m) => ({ kind: "lockOppSpells", maxCost: Number(m[1]) }),
+  },
+  {
+    re: /^相手は(光|水|闇|火|自然)ではない呪文を唱えられない。$/,
+    make: (m) => ({ kind: "lockOppSpells", excludeCiv: m[1] as Civ }),
   },
   {
     re: /^鬼タイム\s*[:：]\s*自分と相手のシールドの数が合計6つ以下なら、このクリーチャーのパワーを\s*\+(\d+)する。$/,
@@ -269,6 +329,41 @@ export const ABILITY_TABLE: Rule[] = [
     make: (m) => ({ kind: "evo", race: m[1]!.trim() }),
   },
   {
+    re: /^進化\s*[:：]\s*(.+?)のクリーチャー1体の上に置く。$/,
+    make: (m) => ({ kind: "evo", civs: parseCivList(m[1]!) }),
+  },
+  {
+    re: /^侵略\s*[:：]\s*(.+?)の(.+)$/,
+    make: (m) => ({ kind: "invasion", civs: parseCivList(m[1]!), race: m[2]!.trim(), zones: ["hand"] }),
+  },
+  {
+    re: /^S級侵略\s*\[轟速\]\s*[:：]\s*(.+?)の(.+)$/,
+    make: (m) => ({ kind: "invasion", civs: parseCivList(m[1]!), race: m[2]!.trim(), zones: ["hand", "graveyard"] }),
+  },
+  {
+    re: /^S級侵略\s*\[超轟速\]\s*[:：]\s*(.+?)の(.+)$/,
+    make: (m) => ({ kind: "invasion", civs: parseCivList(m[1]!), race: m[2]!.trim(), zones: ["hand", "graveyard", "hyperspatial"] }),
+  },
+  {
+    re: /^このクリーチャーの攻撃中、相手は「G・ストライク」を使えない。$/,
+    make: () => ({ kind: "blockGStrikeWhileAttacking" }),
+  },
+  {
+    re: /^パンドラ・シフト\s*[:：]\s*このカードを実行するコストのかわりに、\[([lwdfn]+\d+)\]を支払ってこのカードを自分の超次元ゾーンに置いてもよい。$/i,
+    make: (m) => {
+      const p = parseDddCode(m[1]!)!;
+      return { kind: "pandoraShift", cost: p.cost, civs: p.civs };
+    },
+  },
+  {
+    re: /^このクリーチャーを自分の超次元ゾーンから召喚してもよい。$/,
+    make: () => ({ kind: "summonFromHyperspatial" }),
+  },
+  {
+    re: /^自分のクリーチャーが攻撃する時、このクリーチャーが自分の手札にあり、それがこのターン2度目の攻撃であれば、攻撃の後、このターン自分の《龍装者 バルチュリス》が出ていなければ、このクリーチャーを出してもよい。$/,
+    make: () => ({ kind: "balchuris" }),
+  },
+  {
     re: /^G・ゼロ\s*[:：]\s*自分の(.+?)が(\d+)つ以上あれば、このクリーチャーをコストを支払わずに召喚してもよい。$/,
     make: (m) => ({ kind: "gZero", race: m[1]!.trim(), count: Number(m[2]) }),
   },
@@ -315,6 +410,78 @@ export const ABILITY_TABLE: Rule[] = [
   {
     re: /^各ターン、相手はクリーチャーを(\d+)体までしか出せない。$/,
     make: (m) => ({ kind: "oppLimit", what: "creature", max: Number(m[1]) }),
+  },
+  {
+    re: /^自分の(.+?)呪文を唱えた後、墓地のかわりにこのフィールドの下に置いて、カードを1枚引いてもよい。$/,
+    make: (m) => ({ kind: "fieldUnderOnCast", race: m[1]!.trim() }),
+  },
+  {
+    re: /^自分は呪文を唱えられなくする効果を無視して、(.+?)呪文または(.+?)呪文を唱えてもよい。$/,
+    make: (m) => ({ kind: "ignoreSpellLocks", races: [m[1]!.trim(), m[2]!.trim()] }),
+  },
+  {
+    re: /^夢幻無月の門\s*[:：]\s*自分の魔導具クリーチャーが出た時または自分の魔導具呪文を唱えた時、自分の、魔導具と墓地にある魔導具カードを合計(\d+)つ選び、その上にこのクリーチャーを、自分の、手札または墓地からコストを支払わずに召喚してもよい。$/,
+    make: (m) => ({ kind: "mugetsu", trigger: "madoguPlay", count: Number(m[1]) }),
+  },
+  {
+    re: /^無月の門・絶\s*[:：]\s*各ターンの終わりに、自分の、魔導具と墓地にある魔導具カードを合計(\d+)つ選び、その上にこのクリーチャーを、自分の手札または墓地からコストを支払わずに召喚してもよい。$/,
+    make: (m) => ({ kind: "mugetsu", trigger: "eachTurnEnd", count: Number(m[1]) }),
+  },
+  {
+    re: /^このクリーチャーは、呪文によって相手に選ばれない。$/,
+    make: () => ({ kind: "untargetableByOppSpell" }),
+  },
+  {
+    re: /^自分の山札の最後の1枚を引いたことによって自分がゲームに負ける時、かわりに勝つ。$/,
+    make: () => ({ kind: "winOnDeckOut" }),
+  },
+  {
+    re: /^相手のターンのはじめに、相手は自身のマナゾーンにあるカードを(\d+)枚までしかアンタップできない。$/,
+    make: (m) => ({ kind: "oppManaUntapLimit", max: Number(m[1]) }),
+  },
+  {
+    re: /^自分の墓地にクリーチャーではないカードが(\d+)枚以上あれば、このクリーチャーの召喚コストを(\d+)少なくする。$/,
+    make: (m) => ({ kind: "selfCostReduce", amount: Number(m[2]), when: "graveNonCreatureCount", count: Number(m[1]) }),
+  },
+  {
+    re: /^このクリーチャーの召喚コストを、自分のエレメント1つにつき(\d+)少なくする。(?:ただしコストは0以下にならない。)?$/,
+    make: (m) => ({ kind: "selfCostReduce", amount: Number(m[1]), when: "perOwnElement" }),
+  },
+  {
+    re: /^ササゲール(\d+)$/,
+    make: (m) => ({ kind: "sasageru", amount: Number(m[1]) }),
+  },
+  {
+    re: /^B・A・D\s*(\d+)$/,
+    make: (m) => ({ kind: "bad", amount: Number(m[1]) }),
+  },
+  {
+    re: /^B・A・D・S\s*(\d+)$/,
+    make: (m) => ({ kind: "bads", amount: Number(m[1]) }),
+  },
+  {
+    re: /^自分の(.+?)または(.+?)すべてに「スピードアタッカー」を与える。$/,
+    make: (m) => ({ kind: "auraSpeedAttacker", races: [m[1]!.trim(), m[2]!.trim()] }),
+  },
+  {
+    re: /^G・ブレイカー$/,
+    make: () => ({ kind: "gBreaker" }),
+  },
+  {
+    re: /^相手のクリーチャーは出たターン、攻撃できない。$/,
+    make: () => ({ kind: "oppCannotAttackEnteredTurn" }),
+  },
+  {
+    re: /^革命2\s*[:：]\s*自分のシールドが2つ以下なら、自分のシールドゾーンから手札に加えるこのクリーチャーに「S・トリガー」を与える。$/,
+    make: () => ({ kind: "rev2ShieldTrigger" }),
+  },
+  {
+    re: /^革命0\s*[:：]\s*自分のシールドが1つもなければ、このクリーチャーのパワーを\s*\+(\d+)し、「スピードアタッカー」と「T・ブレイカー」を与える。$/,
+    make: (m) => ({ kind: "rev0Static", power: Number(m[1]), grants: ["speedAttacker", "tBreaker"] }),
+  },
+  {
+    re: /^革命0\s*[:：]\s*このクリーチャーを自分のシールドゾーンから手札に加えた時、自分のシールドが1つもなければ、このクリーチャーを自分の手札からコストを支払わずに召喚してもよい。$/,
+    make: () => ({ kind: "rev0FreeSummon" }),
   },
 ];
 
@@ -385,12 +552,18 @@ export const cannotAttackPlayer = (c: HasAbilities) => c.abilities.some((a) => a
 
 export const TRIGGER_LABEL: Record<Trigger, string> = {
   enter: "出た時",
+  ownEnter: "自分が出た時",
   oppEnter: "相手が出た時",
+  ownSpellCast: "呪文詠唱時",
+  toGraveyard: "墓地に置かれた時",
+  toHyperspatial: "超次元移動時",
+  ownGraveLeft: "自墓地離脱時",
   attack: "攻撃する時",
   attackEnd: "攻撃の終わり",
   block: "ブロックした時",
   destroyed: "破壊された時",
   shieldAdded: "シールド追加時",
+  exLifeLeft: "EXライフ離脱時",
   oppGraveAdded: "相手墓地追加時",
   turnStart: "ターンのはじめ",
   turnEnd: "ターンの終わり",
@@ -468,7 +641,7 @@ export function abilityLabel(a: Ability): string {
     case "zRush":
       return "Zラッシュ";
     case "lockOppSpells":
-      return a.maxCost !== undefined ? `コスト${a.maxCost}以下呪文ロック` : "呪文ロック";
+      return a.maxCost !== undefined ? `コスト${a.maxCost}以下呪文ロック` : a.excludeCiv ? `${a.excludeCiv}以外呪文ロック` : "呪文ロック";
     case "oniTime":
       return a.power ? `鬼タイム+${a.power}` : a.sasageru ? `鬼タイム(ササゲール${a.sasageru})` : "鬼タイム";
     case "oniEndStatic":
@@ -505,6 +678,48 @@ export function abilityLabel(a: Ability): string {
       return `バトル肩代わり(${a.race})`;
     case "oppLimit":
       return `${a.requiresEvo ? "進化時" : ""}相手${a.what === "spell" ? "呪文" : "召喚"}${a.max}回制限`;
+    case "fieldUnderOnCast":
+      return `${a.race}下敷き+1ドロー`;
+    case "ignoreSpellLocks":
+      return `${a.races.join("/")}呪文ロック無視`;
+    case "mugetsu":
+      return a.trigger === "madoguPlay" ? `夢幻無月の門(${a.count})` : `無月の門・絶(${a.count})`;
+    case "untargetableByOppSpell":
+      return "呪文アンタッチャブル";
+    case "winOnDeckOut":
+      return "山札切れ特殊勝利";
+    case "oppManaUntapLimit":
+      return `相手マナアンタップ${a.max}制限`;
+    case "selfCostReduce":
+      return a.when === "perOwnElement" ? `自エレメント軽減-${a.amount}` : `墓地非C軽減-${a.amount}`;
+    case "invasion":
+      return `侵略(${a.civs.join("/")}${a.race})`;
+    case "blockGStrikeWhileAttacking":
+      return "攻撃中GS封じ";
+    case "pandoraShift":
+      return `パンドラ・シフト(${a.cost})`;
+    case "summonFromHyperspatial":
+      return "超次元召喚";
+    case "balchuris":
+      return "バルチュリス宣言";
+    case "sasageru":
+      return `ササゲール${a.amount}`;
+    case "bad":
+      return `B・A・D ${a.amount}`;
+    case "bads":
+      return `B・A・D・S ${a.amount}`;
+    case "auraSpeedAttacker":
+      return `${a.races.join("/")}SA付与`;
+    case "gBreaker":
+      return "G・ブレイカー";
+    case "oppCannotAttackEnteredTurn":
+      return "相手召喚酔い強制";
+    case "rev2ShieldTrigger":
+      return "革命2(ST)";
+    case "rev0Static":
+      return "革命0(強化)";
+    case "rev0FreeSummon":
+      return "革命0(タダ召喚)";
   }
 }
 

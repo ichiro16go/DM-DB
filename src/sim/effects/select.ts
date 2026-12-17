@@ -5,7 +5,7 @@
 import { has } from "../abilities.js";
 import { currentPower, isProtected } from "../actions.js";
 import { hasRace, spellFaceOf } from "../cards.js";
-import { activeCard, other, type GameState, type PlayerId } from "../state.js";
+import { activeCard, isSealed, other, type GameState, type PlayerId } from "../state.js";
 import type { Selector, Zone } from "./types.js";
 
 export function zoneCards(s: GameState, p: PlayerId, zone: Zone): number[] {
@@ -19,6 +19,8 @@ export function zoneCards(s: GameState, p: PlayerId, zone: Zone): number[] {
       return pl.mana.map((m) => m.iid);
     case "graveyard":
       return [...pl.graveyard];
+    case "handOrGrave":
+      return [...pl.hand, ...pl.graveyard];
     case "shield":
       return [...pl.shields];
     case "deck":
@@ -42,14 +44,24 @@ export function matchesFilter(
   source: number,
   vars?: Record<string, number[]>,
   choosing = true,
+  isSpellEffect = false,
 ): boolean {
   const card = s.instances[iid]!.card;
   if (f.notSelf && iid === source) return false;
-  if (f.type && card.type !== f.type) return false;
-  if (f.maxCost !== undefined && card.cost > f.maxCost) return false;
-  if (f.minCost !== undefined && card.cost < f.minCost) return false;
-  if (f.civs && !card.civs.some((c) => f.civs!.includes(c))) return false;
-  if (f.race && !hasRace(card.races, f.race)) return false;
+  if (f.type === "spell") {
+    const sf = spellFaceOf(card);
+    if (!sf) return false;
+    if (f.maxCost !== undefined && sf.cost > f.maxCost) return false;
+    if (f.minCost !== undefined && sf.cost < f.minCost) return false;
+    if (f.civs && !sf.civs.some((c) => f.civs!.includes(c))) return false;
+    if (f.race && !hasRace(sf.races, f.race)) return false;
+  } else {
+    if (f.type && card.type !== f.type) return false;
+    if (f.maxCost !== undefined && card.cost > f.maxCost) return false;
+    if (f.minCost !== undefined && card.cost < f.minCost) return false;
+    if (f.civs && !card.civs.some((c) => f.civs!.includes(c))) return false;
+    if (f.race && !hasRace(card.races, f.race)) return false;
+  }
   if (f.sameCostAs !== undefined) {
     const refIids = vars?.[f.sameCostAs] ?? [];
     if (refIids.length === 0) return false;
@@ -60,11 +72,21 @@ export function matchesFilter(
   if (f.costUnderOwnerMana && card.cost >= s.players[owner].mana.length) return false;
   if (zone === "battle") {
     const c = s.players[owner].battle.find((x) => x.iid === iid)!;
+    if (isSealed(c)) return false;
+    if (f.enteredThisTurn && c.enteredTurn !== s.turn) return false;
     if (f.tapped !== undefined && c.tapped !== f.tapped) return false;
     const power = currentPower(s, iid, false);
     if (f.maxPower !== undefined && power > f.maxPower) return false;
     if (f.minPower !== undefined && power < f.minPower) return false;
     if (choosing && owner !== chooser && isProtected(s, c)) return false; // 相手に選ばれない (選ぶ効果のみ)
+    if (
+      choosing &&
+      owner !== chooser &&
+      isSpellEffect &&
+      (has(activeCard(s, iid), "untargetableByOppSpell") || s.modifiers.some((m) => m.iid === iid && m.kind === "untargetableByOppSpell"))
+    ) {
+      return false;
+    }
   } else {
     if (f.maxPower !== undefined && card.power > f.maxPower) return false;
     if (f.minPower !== undefined && card.power < f.minPower) return false;
@@ -80,13 +102,14 @@ export function candidates(
   source: number,
   vars?: Record<string, number[]>,
   choosing = true,
+  isSpellEffect = false,
 ): number[] {
   const owners: PlayerId[] = sel.owner === "self" ? [controller] : sel.owner === "opponent" ? [other(controller)] : [controller, other(controller)];
   const f = sel.filter ?? {};
   const out: number[] = [];
   for (const p of owners) {
     for (const iid of zoneCards(s, p, sel.zone)) {
-      if (matchesFilter(s, iid, p, sel.zone, f, chooser, source, vars, choosing)) out.push(iid);
+      if (matchesFilter(s, iid, p, sel.zone, f, chooser, source, vars, choosing, isSpellEffect)) out.push(iid);
     }
   }
   if (choosing && sel.zone === "battle" && out.length > 1) {
