@@ -116,6 +116,8 @@ export function isOwnKeywordRef(rawLine: string, keyword: string): boolean {
   const line = stripNames(cleanLine(rawLine));
   const i = line.indexOf(keyword);
   if (i === -1) return false;
+  // "その「S・トリガー」は使えない" forbids the keyword: a drawback or hate, not a reason to play it.
+  if (/使えない|使うことはできない|無視/.test(line.slice(i).split("。")[0]!)) return false;
   return !isOpponentOnly(line, i);
 }
 

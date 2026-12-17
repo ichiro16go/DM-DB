@@ -26,7 +26,8 @@
     "sim:llm-pilot": "tsx src/sim/llm/pilot.ts",
     "sim:convert": "tsx src/sim/llm/convert.ts",
     "graph": "tsx src/graph/cli.ts",
-    "graph:build": "tsx src/graph/cli.ts build"
+    "graph:build": "tsx src/graph/cli.ts build",
+    "deck-graph": "tsx src/graph/deck-cli.ts"
   },
   "type": "module",
   "dependencies": {

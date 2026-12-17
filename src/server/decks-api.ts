@@ -12,6 +12,7 @@ import type { AppEnv } from "./app.js";
  *
  *   GET    /api/decks?kind=&format=&archetype=     list (summaries)
  *   GET    /api/decks/:id                          deck + version + analysis
+ *   GET    /api/decks/:id/graph                    synergy analysis (weights, relations; npm run deck-graph)
  *   POST   /api/decks                              create
  *   PUT    /api/decks/:id   { version, ... }       update (409 if someone saved in between)
  *   DELETE /api/decks/:id?version=                 delete
@@ -64,6 +65,12 @@ export function registerDeckRoutes(app: Hono<AppEnv>, dbOf: () => Database, deck
   app.get("/api/decks/:id", async (c) => {
     const { deck, version } = await decks.get(c.req.param("id"));
     return c.json({ deck, version, analysis: analyze(deck) });
+  });
+
+  app.get("/api/decks/:id/graph", async (c) => {
+    const r = await decks.graph(c.req.param("id"));
+    if (!r) return c.json({ error: "このデッキの分析はまだありません（npm run deck-graph で作成）", code: "no_graph" }, 404);
+    return c.json(r);
   });
 
   app.post("/api/decks/analyze", async (c) => {

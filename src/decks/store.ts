@@ -4,6 +4,9 @@ import { MAX_REVISIONS, type Deck, type DeckInput, type DeckRevision } from "./m
 
 export class DeckNotFoundError extends Error {}
 
+/** Per-deck synergy analysis (src/graph/deck.ts, npm run deck-graph): derived data next to decks/. */
+export const DECK_GRAPH_PREFIX = "deck-graphs/";
+
 export interface DeckSummary {
   id: string;
   kind: Deck["kind"];
@@ -92,6 +95,18 @@ export class DeckStore {
     const version = await this.store.putText(this.key(deck.id), JSON.stringify(deck, null, 1), { ifVersion: null });
     this.touch(deck);
     return { deck, version };
+  }
+
+  /**
+   * The deck's synergy analysis, or null if it has not been computed. `stale` when the deck was
+   * saved after the analysis (run npm run deck-graph again).
+   */
+  async graph(id: string): Promise<{ graph: unknown; stale: boolean } | null> {
+    const key = this.key(id).replace(this.prefix, DECK_GRAPH_PREFIX);
+    const [r, version] = await Promise.all([this.store.getText(key), this.store.version(this.key(id))]);
+    if (!r) return null;
+    const graph = JSON.parse(r.text) as { deckVersion?: string };
+    return { graph, stale: graph.deckVersion !== version };
   }
 
   /** Update with optimistic concurrency: `version` must be the one the client read. */

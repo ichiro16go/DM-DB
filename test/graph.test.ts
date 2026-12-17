@@ -9,6 +9,8 @@ import { findNameRefs, findRaceRefs, findThemeRoles, isOwnKeywordRef, raceTokens
 import { buildGraph, GRAPH_SCHEMA } from "../src/graph/build.js";
 import { SynergyGraph } from "../src/graph/query.js";
 import { learnFromGames, usedCards } from "../src/graph/learn.js";
+import { analyzeDeck, ownLists } from "../src/graph/deck.js";
+import type { Deck } from "../src/decks/model.js";
 import { parseDecklistFile } from "../src/meta/decklist.js";
 import type { GameRecord } from "../src/sim/runner.js";
 import type { SimCard } from "../src/sim/cards.js";
@@ -47,6 +49,8 @@ describe("extract", () => {
   it("tells own keyword references from hate", () => {
     expect(isOwnKeywordRef("自分のブロッカーを持つクリーチャーのパワーを+2000する。", "ブロッカー")).toBe(true);
     expect(isOwnKeywordRef("相手のブロッカーを持つクリーチャーをすべて破壊する。", "ブロッカー")).toBe(false);
+    expect(isOwnKeywordRef("自分のシールドを1つ手札に加える。その「S・トリガー」は使えない。", "S・トリガー")).toBe(false);
+    expect(isOwnKeywordRef("このクリーチャーがバトルゾーンにある間、誰も光のカードの「S・トリガー」を使えない。", "S・トリガー")).toBe(false);
   });
 
   it("finds card names, exact and partial", () => {
@@ -248,5 +252,112 @@ describe("learn", () => {
     expect(db.prepare("SELECT games, wins FROM learned_card WHERE card_id = 10").get()).toEqual({ games: 4, wins: 2.5 });
     expect(db.prepare("SELECT games, wins FROM learned_pair WHERE a = 20 AND b = 21").get()).toEqual({ games: 4, wins: 1.5 });
     db.close();
+    expect(SynergyGraph.open(path).learnedAt).toMatch(/^\d{4}-/); // deck analyses recompute when it changes
+  });
+});
+
+describe("analyzeDeck", () => {
+  const deck = (cards: [string, number][]): Deck => ({
+    id: "u-test",
+    kind: "user",
+    name: "テスト",
+    format: "original",
+    archetype: null,
+    status: "complete",
+    source: null,
+    note: "",
+    cards: cards.map(([name, count]) => ({ zone: "main", name, count })),
+    createdAt: "",
+    updatedAt: "",
+    updatedBy: null,
+    revisions: [],
+  });
+
+  it("weights cards by their ties to the rest of the deck and lists the related pairs", () => {
+    const g = toyGraph();
+    const r = analyzeDeck(
+      g,
+      deck([
+        ["竜の王", 4],
+        ["火の竜", 4],
+        ["無関係", 4],
+        ["相棒", 4],
+        ["幻のカード", 1],
+      ]),
+      "v1",
+    );
+    const w = Object.fromEntries(r.cards.map((c) => [c.name, c]));
+    expect(w["竜の王"]!.weight).toBeGreaterThan(0);
+    expect(w["火の竜"]!.weight).toBeGreaterThan(0);
+    expect(w["幻のカード"]).toMatchObject({ cardId: null, weight: 0, role: "flex" });
+    expect(Math.max(...r.cards.map((c) => c.weight))).toBe(1);
+    const pairs = r.relations.map((x) => [x.a, x.b, x.kind]);
+    expect(pairs).toContainEqual(["竜の王", "火の竜", "race"]);
+    expect(pairs).toContainEqual(["無関係", "相棒", "cooccur"]);
+    expect(r.relations.find((x) => x.a === "竜の王")!.reasons[0]).toContain("種族〈ドラゴン〉を参照");
+    expect(r).toMatchObject({ deckId: "u-test", deckVersion: "v1" });
+  });
+
+  it("counts a card listed in two zones once", () => {
+    const g = toyGraph();
+    const d = deck([
+      ["竜の王", 2],
+      ["火の竜", 4],
+    ]);
+    d.cards.push({ zone: "hyperspatial", name: "竜の王", count: 2 });
+    const r = analyzeDeck(g, d, "v1");
+    expect(r.cards.filter((c) => c.name === "竜の王")).toHaveLength(1);
+    expect(r.cards.find((c) => c.name === "竜の王")!.count).toBe(4);
+  });
+});
+
+describe("ownLists", () => {
+  const list = (file: string, meta: Record<string, string>, cards: [string, number][]) => ({
+    file,
+    meta,
+    status: "complete" as const,
+    lines: cards.map(([name, count]) => ({ zone: "main" as const, name, count })),
+  });
+  const deck = (cards: [string, number][], source: Deck["source"] = null) =>
+    ({ id: "d", cards: cards.map(([name, count]) => ({ zone: "main", name, count })), source }) as Deck;
+
+  it("finds the deck's source placement and lists that are copies of it", () => {
+    const lists = [
+      list("1-1.txt", { event: "1", placement: "1" }, [["X", 4]]),
+      list("2-1.txt", {}, [
+        ["A", 4],
+        ["B", 4],
+        ["C", 2],
+      ]),
+      list("3-1.txt", {}, [
+        ["A", 4],
+        ["B", 4],
+        ["E", 2],
+      ]), // same archetype, another player
+    ];
+    const source = { eventId: 1, placementIdx: 1 } as Deck["source"];
+    expect(
+      ownLists(
+        deck(
+          [
+            ["A", 4],
+            ["B", 4],
+            ["C", 2],
+          ],
+          source,
+        ),
+        lists,
+      ),
+    ).toEqual(["1-1.txt", "2-1.txt"]);
+    expect(
+      ownLists(
+        deck([
+          ["A", 4],
+          ["B", 4],
+          ["C", 2],
+        ]),
+        lists,
+      ),
+    ).toEqual(["2-1.txt"]);
   });
 });
