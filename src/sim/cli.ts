@@ -38,6 +38,7 @@ import { learnFromGames } from "../graph/learn.js";
 import { DEFAULT_GRAPH_PATH } from "../graph/paths.js";
 import { generateDeck, parseCivs } from "./deckgen.js";
 import { recordToText, summaryToText } from "./log.js";
+import { resolveDeckPlan, type DeckPlan } from "./plan.js";
 import { Rng, seedOf } from "./rng.js";
 import { playGame, summarize, type GameRecord } from "./runner.js";
 
@@ -49,16 +50,19 @@ const arg = (n: string) =>
     .join("=");
 const flag = (n: string) => argv.includes(`--${n}`);
 
-function agentOf(name: string): Agent {
-  if (name === "greedy") return greedyAgent();
+function agentOf(rawName: string, deckCards: SimCard[]): Agent {
+  const withPlan = rawName.endsWith("+plan");
+  const name = withPlan ? rawName.slice(0, -5) : rawName;
+  const plan: DeckPlan | undefined = withPlan ? resolveDeckPlan(undefined, deckCards.map((c) => c.name)) : undefined;
+  if (name === "greedy") return greedyAgent(plan ? { plan } : {});
   if (name === "random") return randomAgent;
   if (name === "mc") return mcAgent();
-  if (name === "ismcts") return ismctsAgent();
+  if (name === "ismcts") return ismctsAgent({ plan });
   const mcMatch = /^mc:(\d+)$/.exec(name);
   if (mcMatch) return mcAgent({ budget: Number(mcMatch[1]) });
   const isMatch = /^ismcts:(\d+)$/.exec(name);
-  if (isMatch) return ismctsAgent({ budget: Number(isMatch[1]) });
-  throw new Error(`unknown agent "${name}" (greedy | random | mc | mc:<budget> | ismcts | ismcts:<budget>)`);
+  if (isMatch) return ismctsAgent({ budget: Number(isMatch[1]), plan });
+  throw new Error(`unknown agent "${rawName}" (greedy | random | mc | mc:<budget> | ismcts | ismcts:<budget>, optional +plan)`);
 }
 
 async function main() {
@@ -93,7 +97,7 @@ async function main() {
     return generateDeck(cards, { civs: parseCivs(vanilla ? spec.slice(8) : spec) }, deckRng);
   };
   const decks: [SimCard[], SimCard[]] = [await deckOf(arg("deck-a") ?? "火"), await deckOf(arg("deck-b") ?? "水")];
-  const agents: [Agent, Agent] = [agentOf(arg("agent-a") ?? "greedy"), agentOf(arg("agent-b") ?? "greedy")];
+  const agents: [Agent, Agent] = [agentOf(arg("agent-a") ?? "greedy", decks[0]), agentOf(arg("agent-b") ?? "greedy", decks[1])];
 
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const out = arg("out") ?? join(DATA_DIR, "sim", stamp);

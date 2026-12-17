@@ -1,22 +1,38 @@
-import { battlePower, cannotAttackAny, cannotAttackPlayer, has } from "./abilities.js";
-import type { SimCard } from "./cards.js";
-import { cardOf, other, type Creature, type GameState, type ManaSlot, type PlayerId } from "./state.js";
+import { battlePower, breaks, cannotAttackAny, cannotAttackPlayer, has, type GrantedKeyword } from "./abilities.js";
+import { creaturePayment, hasRace, spellFaceOf, type FacePayment, type SimCard, type SimSpellFace } from "./cards.js";
+import { activeCard, cardOf, other, type Creature, type GameState, type ManaSlot, type PlayerId } from "./state.js";
 
 /** Everything a player can decide. `target` "player" = attack the opponent directly. */
 export type Action =
   | { type: "charge"; iid: number }
   | { type: "skipCharge" }
-  | { type: "summon"; iid: number; mana?: number[] }
+  | { type: "summon"; iid: number; mana?: number[]; on?: number }
+  | { type: "summonFromMana"; iid: number; source: number; mana?: number[]; on?: number }
   | { type: "cast"; iid: number; mana?: number[] }
+  | { type: "playCastle"; iid: number; mana?: number[] }
   | { type: "endMain" }
   | { type: "attack"; attacker: number; target: "player" | number }
   | { type: "endAttack" }
+  | { type: "revChange"; iid: number }
+  | { type: "noRevChange" }
+  | { type: "useDdd"; iid: number; mana?: number[]; on?: number }
+  | { type: "doneDdd" }
+  | { type: "useCounter"; iid: number }
+  | { type: "doneCounter" }
   | { type: "block"; blocker: number }
   | { type: "noBlock" }
+  | { type: "redirectBattle"; iid: number }
+  | { type: "noRedirectBattle" }
   | { type: "breakShield"; index: number }
   | { type: "save"; iid: number } // シールド・セイバー: destroy it instead of the shield
   | { type: "noSave" }
-  | { type: "useTrigger"; iid: number }
+  | { type: "useSBack"; iid: number; discard: number }
+  | { type: "noSBack" }
+  | { type: "leaveSave"; sacrifice: number }
+  | { type: "noLeaveSave" }
+  | { type: "pickEvoBase"; on: number }
+  | { type: "noEvoBase" }
+  | { type: "useTrigger"; iid: number; as?: "creature" | "spell" }
   | { type: "doneTriggers" }
   // while resolving effects (phase "effect")
   | { type: "resolve"; id: number }
@@ -32,24 +48,30 @@ export type Action =
  * Civ requirements are matched with backtracking (a multi-colored mana card covers one civ);
  * the rest is filled with the cards least useful for paying other civs later.
  */
-export function planPayment(s: GameState, mana: ManaSlot[], card: SimCard): number[] | null {
+export function planPayment(s: GameState, mana: ManaSlot[], card: FacePayment): number[] | null {
+  if (card.cost <= 0) return [];
   const free = mana.filter((m) => !m.tapped).map((m) => ({ iid: m.iid, civs: cardOf(s, m.iid).civs as string[] }));
   if (free.length < card.cost) return null;
   const need = [...new Set(card.civs)];
+  const needCount = Math.min(need.length, card.cost);
   const used = new Set<number>();
   // Prefer mana cards with fewer civilizations for requirements (keep flexible ones).
   const byFlex = [...free].sort((a, b) => a.civs.length - b.civs.length);
-  const assign = (i: number): boolean => {
-    if (i === need.length) return true;
+  const assign = (i: number, matched: number): boolean => {
+    if (matched === needCount) return true;
+    if (need.length - i < needCount - matched) return false;
+    // Try assigning need[i] to an unused mana card
     for (const m of byFlex) {
       if (used.has(m.iid) || !m.civs.includes(need[i]!)) continue;
       used.add(m.iid);
-      if (assign(i + 1)) return true;
+      if (assign(i + 1, matched + 1)) return true;
       used.delete(m.iid);
     }
+    // If cost < need.length (cost-reduced multicolor), allow skipping need[i] as long as enough civs remain
+    if (needCount < need.length && assign(i + 1, matched)) return true;
     return false;
   };
-  if (need.length > card.cost || !assign(0)) return null;
+  if (!assign(0, 0)) return null;
   // Fill the remaining cost: tap the civs we have most of first.
   const civCount = new Map<string, number>();
   for (const m of free) for (const c of m.civs) civCount.set(c, (civCount.get(c) ?? 0) + 1);
@@ -62,8 +84,217 @@ export function planPayment(s: GameState, mana: ManaSlot[], card: SimCard): numb
   return used.size === card.cost ? [...used] : null;
 }
 
+function staticCostReduction(s: GameState, p: PlayerId, races: readonly string[] | undefined, cardType: "creature" | "spell" | "any"): number {
+  let total = 0;
+  for (const c of s.players[p].battle) {
+    for (const a of activeCard(s, c.iid).abilities) {
+      if (a.kind !== "costReduce") continue;
+      if (a.cardType !== "any" && a.cardType !== cardType) continue;
+      if (a.race && !hasRace(races, a.race)) continue;
+      total += a.amount;
+    }
+  }
+  return total;
+}
+
+/** Summon payment for `card` by `p` after G・ゼロ and active/static cost discounts (minimum cost 1 when discounted). */
+export function effectiveCreaturePayment(s: GameState, p: PlayerId, card: SimCard): FacePayment {
+  for (const a of card.abilities) {
+    if (a.kind === "gZero") {
+      const cnt = s.players[p].battle.filter((c) => hasRace(activeCard(s, c.iid).races, a.race)).length;
+      if (cnt >= a.count) return { cost: 0, civs: [] };
+    }
+  }
+  const base = creaturePayment(card);
+  let discount = staticCostReduction(s, p, card.races, "creature");
+  for (const d of s.costDiscounts) {
+    if (d.player !== p) continue;
+    if (d.civs && !d.civs.some((c) => base.civs.includes(c))) continue;
+    discount += d.amount;
+  }
+  if (discount <= 0) return base;
+  return { cost: Math.max(1, base.cost - discount), civs: base.civs };
+}
+
+/** Spell payment for `sf` by `p` after static cost reductions (minimum cost 1). */
+export function effectiveSpellPayment(s: GameState, p: PlayerId, sf: SimSpellFace): FacePayment {
+  const discount = staticCostReduction(s, p, sf.races, "spell");
+  if (discount <= 0) return { cost: sf.cost, civs: sf.civs };
+  return { cost: Math.max(1, sf.cost - discount), civs: sf.civs };
+}
+
+/** Payment for playing a G城 `card` by `p`. */
+export function effectiveCastlePayment(s: GameState, p: PlayerId, card: SimCard): FacePayment {
+  const discount = staticCostReduction(s, p, card.races, "any");
+  if (discount <= 0) return { cost: card.cost, civs: card.civs };
+  return { cost: Math.max(1, card.cost - discount), civs: card.civs };
+}
+
+export const isEvolutionCreature = (c: Creature) => !!(c.under && c.under.length > 0);
+export const mustEvolve = (card: SimCard) => card.abilities.some((a) => a.kind === "evo");
+
+/** True when opponent's per-turn creature entry limit (一音の妖精 / クリン・ラビィ等) prevents `p` from putting more creatures into battle. */
+export function creatureLimitReached(s: GameState, p: PlayerId): boolean {
+  const opp = other(p);
+  for (const c of s.players[opp].battle) {
+    for (const a of activeCard(s, c.iid).abilities) {
+      if (a.kind === "oppLimit" && a.what === "creature" && (!a.requiresEvo || isEvolutionCreature(c))) {
+        if (s.creaturesEnteredThisTurn[p] >= a.max) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Cards in `p`'s hand that can 革命チェンジ with attacking creature `attackerIid` (deduplicated by card id). */
+export function revChangeCandidates(s: GameState, p: PlayerId, attackerIid: number): number[] {
+  if (creatureLimitReached(s, p)) return [];
+  if (!s.pendingAttack || !s.players[p].battle.some((c) => c.iid === attackerIid)) return [];
+  const declaredHand = s.pendingAttack.handAtDeclare[p];
+  const atk = activeCard(s, attackerIid);
+  const seen = new Set<string>();
+  const out: number[] = [];
+  for (const iid of s.players[p].hand) {
+    if (!declaredHand.includes(iid)) continue;
+    const c = cardOf(s, iid);
+    if (seen.has(c.id)) continue;
+    const rc = c.abilities.find((a) => a.kind === "revChange");
+    if (!rc || rc.kind !== "revChange") continue;
+    if (rc.minCost !== undefined && atk.cost < rc.minCost) continue;
+    if (rc.race && !hasRace(atk.races, rc.race)) continue;
+    seen.add(c.id);
+    out.push(iid);
+  }
+  return out;
+}
+
+/** Cards in `p`'s hand (present at attack declaration) that can be played via D・D・D right now (deduplicated by card id). */
+export function dddCandidates(s: GameState, p: PlayerId): number[] {
+  if (creatureLimitReached(s, p) || !s.pendingAttack) return [];
+  const me = s.players[p];
+  const declaredHand = s.pendingAttack.handAtDeclare[p];
+  const seen = new Set<string>();
+  const out: number[] = [];
+  for (const iid of me.hand) {
+    if (!declaredHand.includes(iid)) continue;
+    const c = cardOf(s, iid);
+    if (c.type !== "creature" || seen.has(c.id)) continue;
+    const pay = dddPayment(c);
+    if (!pay || planPayment(s, me.mana, pay) === null) continue;
+    if (mustEvolve(c) && evoTargets(s, p, c).length === 0) continue;
+    seen.add(c.id);
+    out.push(iid);
+  }
+  return out;
+}
+
+/** Other creatures on `p`'s board that can be destroyed instead of `leavingIid` leaving (アーテル / ウルトラ・セイバー). */
+export function leaveSaveCandidates(s: GameState, p: PlayerId, leavingIid: number): number[] {
+  const leavingCard = activeCard(s, leavingIid);
+  const selfSac = has(leavingCard, "leaveReplaceSacrifice");
+  const out: number[] = [];
+  for (const c of s.players[p].battle) {
+    if (c.iid === leavingIid) continue;
+    if (selfSac) {
+      out.push(c.iid);
+      continue;
+    }
+    const oc = activeCard(s, c.iid);
+    if (oc.abilities.some((a) => a.kind === "ultraSaver" && hasRace(leavingCard.races, a.race))) {
+      out.push(c.iid);
+    }
+  }
+  return out;
+}
+
+export const isOniTime = (s: GameState) => s.players[0].shields.length + s.players[1].shields.length <= 6;
+export const isOniEnd = (s: GameState) => s.players[0].shields.length === 0 || s.players[1].shields.length === 0;
+
+/** Effective keyword presence for a battle-zone creature `iid` (including 鬼タイム / 鬼エンド static buffs). */
+export function effectiveHas(s: GameState, iid: number, kw: GrantedKeyword): boolean {
+  const card = activeCard(s, iid);
+  if (kw !== "wBreaker" && has(card, kw)) return true;
+  if (kw === "wBreaker" && card.abilities.some((a) => a.kind === "breaker" && (a.shields === "all" || a.shields >= 2))) return true;
+  const owner = s.instances[iid]!.owner;
+  if (isOniTime(s)) {
+    for (const a of card.abilities) {
+      if (a.kind === "oniTime" && a.scope === "self" && a.grants?.includes(kw)) return true;
+    }
+    for (const c of s.players[owner].battle) {
+      for (const a of activeCard(s, c.iid).abilities) {
+        if (
+          a.kind === "oniTime" &&
+          a.scope === "ownCivs" &&
+          a.grants?.includes(kw) &&
+          (!a.civs || card.civs.some((civ) => a.civs!.includes(civ)))
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  if (isOniEnd(s)) {
+    for (const a of card.abilities) {
+      if (a.kind === "oniEndStatic" && a.grants.includes(kw)) return true;
+    }
+  }
+  return false;
+}
+
+/** Effective shield break count for a battle-zone creature `iid` (including 鬼タイム W・ブレイカー). */
+export function effectiveBreaks(s: GameState, iid: number, shieldsLeft: number, power?: number): number {
+  let n = breaks(activeCard(s, iid), shieldsLeft, power);
+  if (effectiveHas(s, iid, "wBreaker")) n = Math.max(n, Math.min(2, shieldsLeft));
+  return n;
+}
+
+/** True when any creature on either board blocks S・トリガー for `card`'s civilizations (e.g. ギガボルバ). */
+export function shieldTriggerLocked(s: GameState, card: SimCard): boolean {
+  for (const p of [0, 1] as PlayerId[]) {
+    for (const c of s.players[p].battle) {
+      for (const a of activeCard(s, c.iid).abilities) {
+        if (a.kind === "lockShieldTrigger" && card.civs.some((civ) => a.civs.includes(civ))) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** True when `p` can cast `iid` from hand as a 鬼エンド attack counter (e.g. 百鬼の邪王門). */
+export function canUseOniEndCast(s: GameState, p: PlayerId, iid: number): boolean {
+  if (!isOniEnd(s)) return false;
+  // Must have been in hand (and 鬼エンド met) at the moment the attack was declared
+  if (!s.pendingAttack || !s.pendingAttack.oniEndAtDeclare || !s.pendingAttack.handAtDeclare[p].includes(iid)) return false;
+  const card = cardOf(s, iid);
+  const sf = spellFaceOf(card);
+  if (!sf || spellsLocked(s, p, sf.cost)) return false;
+  const ab = sf.abilities.find((a) => a.kind === "oniEndCast");
+  if (!ab || ab.kind !== "oniEndCast") return false;
+  const mana = s.players[p].mana;
+  return ab.requiredManaCivs.every((civ) => mana.some((m) => cardOf(s, m.iid).civs.includes(civ)));
+}
+
+/** Cards in `p`'s hand that can S・バック by discarding `shieldIid` (deduplicated by card id). */
+export function sBackCandidates(s: GameState, p: PlayerId, shieldIid: number): number[] {
+  const shieldCivs = cardOf(s, shieldIid).civs;
+  const seen = new Set<string>();
+  const out: number[] = [];
+  for (const iid of s.players[p].hand) {
+    if (iid === shieldIid) continue;
+    const c = cardOf(s, iid);
+    if (seen.has(c.id)) continue;
+    const sb = c.abilities.find((a) => a.kind === "sBack");
+    if (!sb || sb.kind !== "sBack") continue;
+    if (!shieldCivs.some((civ) => sb.civs.includes(civ))) continue;
+    if (c.type === "spell" && spellsLocked(s, p, c.cost)) continue;
+    seen.add(c.id);
+    out.push(iid);
+  }
+  return out;
+}
+
 /** Is `mana` (explicit iids) a valid payment for `card`? */
-export function validPayment(s: GameState, slots: ManaSlot[], card: SimCard, mana: number[]): boolean {
+export function validPayment(s: GameState, slots: ManaSlot[], card: FacePayment, mana: number[]): boolean {
   if (new Set(mana).size !== mana.length || mana.length !== card.cost) return false;
   const chosen = mana.map((iid) => slots.find((m) => m.iid === iid));
   if (chosen.some((m) => !m || m.tapped)) return false;
@@ -72,15 +303,62 @@ export function validPayment(s: GameState, slots: ManaSlot[], card: SimCard, man
 
 /** Current battle power: printed power, its abilities, and temporary modifiers (「このターン、+N」). */
 export function currentPower(s: GameState, iid: number, attacking: boolean): number {
-  let p = battlePower(cardOf(s, iid), attacking);
+  const card = activeCard(s, iid);
+  let p = battlePower(card, attacking);
+  if (isOniTime(s)) {
+    for (const a of card.abilities) if (a.kind === "oniTime" && a.scope === "self" && a.power) p += a.power;
+  }
   for (const m of s.modifiers) if (m.iid === iid && m.kind === "power") p += m.plus ?? 0;
   return p;
 }
 
-const hasMod = (s: GameState, iid: number, kind: "cannotAttack" | "cannotBlock") => s.modifiers.some((m) => m.iid === iid && m.kind === kind);
+const hasMod = (s: GameState, iid: number, kind: "cannotAttack" | "cannotBlock" | "speedAttacker") =>
+  s.modifiers.some((m) => m.iid === iid && m.kind === kind);
 
-/** Entered the battle zone this turn (summoning sickness). */
-export const isSick = (s: GameState, c: Creature) => c.enteredTurn >= s.turn;
+export function spellsLocked(s: GameState, p: PlayerId, spellCost?: number): boolean {
+  if (s.playerLocks.some((l) => l.player === p && l.kind === "cannotCastSpells")) return true;
+  const opp = other(p);
+  for (const c of s.players[opp].battle) {
+    for (const a of activeCard(s, c.iid).abilities) {
+      if (a.kind === "lockOppSpells" && (a.maxCost === undefined || spellCost === undefined || spellCost <= a.maxCost)) {
+        return true;
+      }
+      if (a.kind === "oppLimit" && a.what === "spell" && (!a.requiresEvo || isEvolutionCreature(c))) {
+        if (s.spellsCastThisTurn[p] >= a.max) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Entered the battle zone this turn (summoning sickness; evolution creatures with cards underneath are never sick). */
+export const isSick = (s: GameState, c: Creature) => !(c.under && c.under.length > 0) && c.enteredTurn >= s.turn;
+
+/** Eligible evolution bases on `p`'s board for a regular 進化 or NEO / G-NEO evolution card. */
+export function evoTargets(s: GameState, p: PlayerId, card: { abilities: import("./abilities.js").Ability[] }): number[] {
+  const evo = card.abilities.find((a) => a.kind === "evo");
+  if (evo && evo.kind === "evo") {
+    return s.players[p].battle
+      .filter((c) => {
+        const bc = activeCard(s, c.iid);
+        if (evo.race && !hasRace(bc.races, evo.race)) return false;
+        if (evo.civs && !bc.civs.some((civ) => evo.civs!.includes(civ))) return false;
+        return true;
+      })
+      .map((c) => c.iid);
+  }
+  const neo = card.abilities.find((a) => a.kind === "neoEvo");
+  if (!neo || neo.kind !== "neoEvo") return [];
+  return s.players[p].battle
+    .filter((c) => cardOf(s, c.iid).civs.some((civ) => neo.civs.includes(civ)))
+    .map((c) => c.iid);
+}
+
+/** D・D・D payment spec of a card, or null. */
+export function dddPayment(card: { abilities: import("./abilities.js").Ability[] }): FacePayment | null {
+  const d = card.abilities.find((a) => a.kind === "ddd");
+  return d && d.kind === "ddd" ? { cost: d.cost, civs: d.civs } : null;
+}
 
 /** ジャストダイバー protection still active (cannot be attacked). */
 export const isProtected = (s: GameState, c: Creature) => (c.protectedUntilTurn ?? 0) > s.turn;
@@ -93,17 +371,19 @@ export const isProtected = (s: GameState, c: Creature) => (c.protectedUntilTurn 
  *   - never a creature protected by ジャストダイバー; nothing at all with 攻撃できない
  */
 export function attackTargets(s: GameState, c: Creature): ("player" | number)[] {
-  const card = cardOf(s, c.iid);
-  if (c.tapped || cannotAttackAny(card) || hasMod(s, c.iid, "cannotAttack")) return [];
+  const card = activeCard(s, c.iid);
+  const ignoreLock = s.players[s.active].battle.some((b) => has(activeCard(s, b.iid), "ignoreCannotAttack"));
+  if (c.tapped || cannotAttackAny(card) || (!ignoreLock && hasMod(s, c.iid, "cannotAttack"))) return [];
   const sick = isSick(s, c);
-  const speed = has(card, "speedAttacker");
+  const condSa = has(card, "conditionalSa") && s.players[other(s.active)].shields.length === 0;
+  const speed = effectiveHas(s, c.iid, "speedAttacker") || condSa || hasMod(s, c.iid, "speedAttacker");
   const mach = has(card, "machFighter") && sick;
   if (sick && !speed && !mach) return [];
   const out: ("player" | number)[] = [];
   if ((!sick || speed) && !cannotAttackPlayer(card)) out.push("player");
   const untappedOk = mach || (has(card, "canAttackUntapped") && !sick);
   for (const t of s.players[other(s.active)].battle) {
-    if (isProtected(s, t) || has(cardOf(s, t.iid), "cannotBeAttacked")) continue;
+    if (isProtected(s, t) || has(activeCard(s, t.iid), "cannotBeAttacked")) continue;
     if (t.tapped || untappedOk) out.push(t.iid);
   }
   return out;
@@ -111,10 +391,19 @@ export function attackTargets(s: GameState, c: Creature): ("player" | number)[] 
 
 /** Creatures of `defender` that may block the attack (blocker: any attack; guardman: attacks on its other creatures). */
 export function blockersFor(s: GameState, defender: PlayerId, attacker: number, target: "player" | number): number[] {
-  if (has(cardOf(s, attacker), "unblockable")) return [];
+  const atkCard = activeCard(s, attacker);
+  if (has(atkCard, "unblockable")) return [];
+  const atkOwner = s.instances[attacker]!.owner;
+  if (
+    s.players[atkOwner].battle.some((c) =>
+      activeCard(s, c.iid).abilities.some((a) => a.kind === "auraUnblockable" && hasRace(atkCard.races, a.race)),
+    )
+  ) {
+    return [];
+  }
   return s.players[defender].battle
     .filter((c) => !c.tapped && c.iid !== target && !hasMod(s, c.iid, "cannotBlock"))
-    .filter((c) => has(cardOf(s, c.iid), "blocker") || (target !== "player" && has(cardOf(s, c.iid), "guardman")))
+    .filter((c) => effectiveHas(s, c.iid, "blocker") || (target !== "player" && has(activeCard(s, c.iid), "guardman")))
     .map((c) => c.iid);
 }
 
@@ -143,18 +432,106 @@ export function legalActions(s: GameState): Action[] {
   switch (s.phase) {
     case "charge":
       return [...sameCardOnce(me.hand).map((iid): Action => ({ type: "charge", iid })), { type: "skipCharge" }];
-    case "main":
-      return [
-        ...sameCardOnce(me.hand)
-          .filter((iid) => planPayment(s, me.mana, cardOf(s, iid)) !== null)
-          .map((iid): Action => (cardOf(s, iid).type === "spell" ? { type: "cast", iid } : { type: "summon", iid })),
-        { type: "endMain" },
-      ];
+    case "main": {
+      const out: Action[] = [];
+      const limitCreatures = creatureLimitReached(s, s.active);
+      for (const iid of sameCardOnce(me.hand)) {
+        const c = cardOf(s, iid);
+        if (!limitCreatures && c.type === "creature" && planPayment(s, me.mana, effectiveCreaturePayment(s, s.active, c)) !== null) {
+          const evos = evoTargets(s, s.active, c);
+          if (!mustEvolve(c)) out.push({ type: "summon", iid });
+          for (const on of evos) out.push({ type: "summon", iid, on });
+        }
+        if (c.type === "gCastle" && planPayment(s, me.mana, effectiveCastlePayment(s, s.active, c)) !== null) {
+          out.push({ type: "playCastle", iid });
+        }
+        const sf = spellFaceOf(c);
+        if (sf && !spellsLocked(s, s.active, sf.cost) && planPayment(s, me.mana, effectiveSpellPayment(s, s.active, sf)) !== null) {
+          out.push({ type: "cast", iid });
+        }
+      }
+      // Once-per-turn mana summon (e.g. チアスカーレット アカネ)
+      if (!limitCreatures) {
+        const seenRace = new Set<string>();
+        for (const src of me.battle) {
+          if (s.manaSummonUsedThisTurn.includes(src.iid)) continue;
+          const ms = activeCard(s, src.iid).abilities.find((a) => a.kind === "manaSummonOnce");
+          if (!ms || ms.kind !== "manaSummonOnce" || seenRace.has(ms.race)) continue;
+          seenRace.add(ms.race);
+          const manaIids = sameCardOnce(me.mana.map((m) => m.iid));
+          for (const iid of manaIids) {
+            const c = cardOf(s, iid);
+            if (c.type !== "creature" || !hasRace(c.races, ms.race)) continue;
+            // In DM rules, a creature being summoned from mana may tap itself to pay its own cost/civilization.
+            if (planPayment(s, me.mana, effectiveCreaturePayment(s, s.active, c)) === null) continue;
+            const evos = evoTargets(s, s.active, c);
+            if (!mustEvolve(c)) out.push({ type: "summonFromMana", iid, source: src.iid });
+            for (const on of evos) out.push({ type: "summonFromMana", iid, source: src.iid, on });
+          }
+        }
+      }
+      out.push({ type: "endMain" });
+      return out;
+    }
     case "attack": {
       const out: Action[] = [];
       for (const c of me.battle) for (const target of attackTargets(s, c)) out.push({ type: "attack", attacker: c.iid, target });
       if (!mustStillAttack(s)) out.push({ type: "endAttack" });
       return out;
+    }
+    case "revChange": {
+      const pa = s.pendingAttack;
+      const cands = pa ? revChangeCandidates(s, s.active, pa.attacker) : [];
+      return [...cands.map((iid): Action => ({ type: "revChange", iid })), { type: "noRevChange" }];
+    }
+    case "ddd": {
+      const out: Action[] = [];
+      for (const iid of dddCandidates(s, s.active)) {
+        const c = cardOf(s, iid);
+        if (!mustEvolve(c)) out.push({ type: "useDdd", iid });
+        for (const on of evoTargets(s, s.active, c)) out.push({ type: "useDdd", iid, on });
+      }
+      out.push({ type: "doneDdd" });
+      return out;
+    }
+    case "counter": {
+      const dec = s.players[s.decider];
+      const declaredHand = s.pendingAttack?.handAtDeclare[s.decider] ?? [];
+      const out: Action[] = [];
+      for (const iid of sameCardOnce(dec.hand.filter((x) => declaredHand.includes(x)))) {
+        if (canUseOniEndCast(s, s.decider, iid)) out.push({ type: "useCounter", iid });
+      }
+      out.push({ type: "doneCounter" });
+      return out;
+    }
+    case "sBack": {
+      const pending = s.pendingSBacks[0];
+      if (!pending) return [{ type: "noSBack" }];
+      const limitCreatures = creatureLimitReached(s, pending.player);
+      const cands = sBackCandidates(s, pending.player, pending.shield).filter(
+        (iid) => !limitCreatures || cardOf(s, iid).type !== "creature",
+      );
+      return [...cands.map((iid): Action => ({ type: "useSBack", iid, discard: pending.shield })), { type: "noSBack" }];
+    }
+    case "leaveSave": {
+      const pending = s.pendingLeaveSaves[0];
+      if (!pending) return [{ type: "noLeaveSave" }];
+      const others = leaveSaveCandidates(s, pending.player, pending.iid);
+      return [...others.map((sacrifice): Action => ({ type: "leaveSave", sacrifice })), { type: "noLeaveSave" }];
+    }
+    case "evoBase": {
+      const pe = s.pendingEvos[0];
+      if (!pe) return [{ type: "noEvoBase" }];
+      const card = cardOf(s, pe.iid);
+      const bases = evoTargets(s, pe.player, card);
+      const out: Action[] = bases.map((on): Action => ({ type: "pickEvoBase", on }));
+      if (!mustEvolve(card) || out.length === 0) out.push({ type: "noEvoBase" });
+      return out;
+    }
+    case "battleRedirect": {
+      const pb = s.pendingBattle;
+      if (!pb) return [{ type: "noRedirectBattle" }];
+      return [...pb.candidates.map((iid): Action => ({ type: "redirectBattle", iid })), { type: "noRedirectBattle" }];
     }
     case "block": {
       const pa = s.pendingAttack!;
@@ -164,8 +541,36 @@ export function legalActions(s: GameState): Action[] {
       return opp.shields.map((_, index): Action => ({ type: "breakShield", index }));
     case "save":
       return [...shieldSavers(s, s.decider).map((iid): Action => ({ type: "save", iid })), { type: "noSave" }];
-    case "trigger":
-      return [...s.pendingTriggers.map((iid): Action => ({ type: "useTrigger", iid })), { type: "doneTriggers" }];
+    case "trigger": {
+      const out: Action[] = [];
+      const limitCreatures = creatureLimitReached(s, s.decider);
+      for (const iid of s.pendingTriggers) {
+        const c = cardOf(s, iid);
+        const stLocked = shieldTriggerLocked(s, c);
+        if (c.spellFace) {
+          const cSt = !stLocked && !limitCreatures && c.abilities.some((a) => a.kind === "shieldTrigger");
+          const sSt = !stLocked && !spellsLocked(s, s.decider, c.spellFace.cost) && c.spellFace.abilities.some((a) => a.kind === "shieldTrigger");
+          const hasGs =
+            c.abilities.some((a) => a.kind === "gStrike") || c.spellFace.abilities.some((a) => a.kind === "gStrike");
+          if (cSt && sSt) {
+            out.push({ type: "useTrigger", iid, as: "creature" }, { type: "useTrigger", iid, as: "spell" });
+          } else if (sSt) {
+            out.push({ type: "useTrigger", iid, as: "spell" });
+          } else if (cSt || hasGs) {
+            out.push({ type: "useTrigger", iid });
+          }
+        } else {
+          const hasSt =
+            !stLocked &&
+            c.abilities.some((a) => a.kind === "shieldTrigger") &&
+            (c.type === "spell" ? !spellsLocked(s, s.decider, c.cost) : !limitCreatures);
+          const hasGs = c.abilities.some((a) => a.kind === "gStrike");
+          if (hasSt || hasGs) out.push({ type: "useTrigger", iid });
+        }
+      }
+      out.push({ type: "doneTriggers" });
+      return out;
+    }
     case "effect": {
       const pr = s.prompt!;
       switch (pr.type) {

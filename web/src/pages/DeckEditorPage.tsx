@@ -279,6 +279,12 @@ export function DeckEditorPage() {
       {message && (
         <div className={message.kind === "ok" ? "notice ok" : "error"} role="status">
           {message.text}
+          {message.kind === "ok" && !isNew && (
+            <>
+              {" "}
+              <Link to="/play">AI対戦で使う →</Link>
+            </>
+          )}
           {message.kind === "conflict" && (
             <span className="conflict-actions">
               <button type="button" onClick={() => (setMessage(null), load())}>

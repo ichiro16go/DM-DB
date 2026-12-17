@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { api } from "../api";
 import { CardModal } from "../components/Card";
 import { SimBoard, type Perspective } from "../components/SimBoard";
 import { END_REASON_LABEL } from "../../../src/sim/log";
+import { analyzePosition, type AnalyzedMove } from "../../../src/sim/agents/ismcts";
+import { evaluateState } from "../../../src/sim/eval";
+import { resolveDeckPlan } from "../../../src/sim/plan";
 import type { GameRecord } from "../../../src/sim/runner";
 import { buildTimeline, PHASE_LABEL, type ReplayStep } from "../../../src/sim/timeline";
 import type { SimGameMeta, SimRunSummary } from "../../../src/server/sim-api";
@@ -29,12 +33,15 @@ function isGameRecord(x: unknown): x is GameRecord {
 }
 
 export function SimPage() {
+  const location = useLocation();
+  const initialRecord = (location.state as { record?: GameRecord; label?: string } | null)?.record ?? null;
+  const initialLabel = (location.state as { record?: GameRecord; label?: string } | null)?.label ?? "";
   const [runs, setRuns] = useState<SimRunSummary[]>([]);
   const [runId, setRunId] = useState<string>("");
   const [runDetail, setRunDetail] = useState<{ summary: SimRunSummary["summary"]; games: SimGameMeta[] } | null>(null);
   const [gameId, setGameId] = useState<string>("");
-  const [record, setRecord] = useState<GameRecord | null>(null);
-  const [sourceLabel, setSourceLabel] = useState<string>("");
+  const [record, setRecord] = useState<GameRecord | null>(initialRecord);
+  const [sourceLabel, setSourceLabel] = useState<string>(initialLabel);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -46,6 +53,9 @@ export function SimPage() {
   const [showDebug, setShowDebug] = useState(false);
   const [cardModalId, setCardModalId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [analysis, setAnalysis] = useState<{ step: number; moves: AnalyzedMove[]; planName: string | null } | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [useDeckPlan, setUseDeckPlan] = useState(true);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const activeLogRef = useRef<HTMLLIElement>(null);
@@ -56,8 +66,10 @@ export function SimPage() {
       .simRuns()
       .then((res) => {
         setRuns(res.runs);
-        const firstWithGames = res.runs.find((r) => r.gamesCount > 0) ?? res.runs[0];
-        if (firstWithGames) setRunId(firstWithGames.id);
+        if (!initialRecord) {
+          const firstWithGames = res.runs.find((r) => r.gamesCount > 0) ?? res.runs[0];
+          if (firstWithGames) setRunId(firstWithGames.id);
+        }
       })
       .catch(() => {
         // Server might not have simDir mounted; local JSON drop still works.
@@ -107,6 +119,23 @@ export function SimPage() {
 
   const maxStep = Math.max(0, timeline.length - 1);
   const current = timeline[Math.min(stepIdx, maxStep)] ?? null;
+  const evalSeries = useMemo(() => timeline.map((st) => evaluateState(st.state, 0)), [timeline]);
+
+  const runAnalyze = useCallback(() => {
+    if (!current || current.state.phase === "over") return;
+    setAnalyzing(true);
+    window.setTimeout(() => {
+      try {
+        const decider = current.state.decider;
+        const deckCards = record?.decks[decider]?.map((c) => c.name);
+        const plan = useDeckPlan ? resolveDeckPlan(undefined, deckCards) : undefined;
+        const moves = analyzePosition(current.state, { budget: 300, seed: (record?.seed ?? 1) + current.index, plan });
+        setAnalysis({ step: current.index, moves, planName: plan?.name ?? null });
+      } finally {
+        setAnalyzing(false);
+      }
+    }, 10);
+  }, [current, record, useDeckPlan]);
 
   // Turn boundary indices for << / >> navigation
   const turnStarts = useMemo(() => {
@@ -342,6 +371,58 @@ export function SimPage() {
 
       {current && record && (
         <>
+          {evalSeries.length > 1 && (
+            <div className="sim-eval-bar">
+              <div className="sim-eval-head small">
+                <strong>A 推定勝率推移</strong>
+                <span>
+                  現在: <strong>{Math.round((evalSeries[current.index] ?? 0.5) * 100)}%</strong>（クリックで任意の手へジャンプ）
+                </span>
+              </div>
+              <svg
+                className="sim-eval-svg"
+                viewBox="0 0 600 54"
+                preserveAspectRatio="none"
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                  setPlaying(false);
+                  setStepIdx(Math.round(ratio * maxStep));
+                }}
+              >
+                <line x1="0" y1="27" x2="600" y2="27" stroke="#cbd5e1" strokeDasharray="4 4" strokeWidth="1" />
+                <polygon
+                  fill="rgba(47, 91, 211, 0.14)"
+                  points={[
+                    "0,54",
+                    ...evalSeries.map((v, i) => `${((i / maxStep) * 600).toFixed(1)},${((1 - v) * 50 + 2).toFixed(1)}`),
+                    "600,54",
+                  ].join(" ")}
+                />
+                <polyline
+                  fill="none"
+                  stroke="#2f5bd3"
+                  strokeWidth="1.8"
+                  points={evalSeries.map((v, i) => `${((i / maxStep) * 600).toFixed(1)},${((1 - v) * 50 + 2).toFixed(1)}`).join(" ")}
+                />
+                <line
+                  x1={(current.index / maxStep) * 600}
+                  y1="0"
+                  x2={(current.index / maxStep) * 600}
+                  y2="54"
+                  stroke="#dc2626"
+                  strokeWidth="1.5"
+                />
+                <circle
+                  cx={(current.index / maxStep) * 600}
+                  cy={(1 - (evalSeries[current.index] ?? 0.5)) * 50 + 2}
+                  r="3.2"
+                  fill="#dc2626"
+                />
+              </svg>
+            </div>
+          )}
+
           <div className="sim-workspace">
             <div className="sim-board-col">
               <SimBoard step={current} agents={record.agents} perspective={perspective} onSelectCard={setCardModalId} />
@@ -423,6 +504,58 @@ export function SimPage() {
                     ))}
                   </ul>
                 )}
+
+                <div className="sim-analyze-box">
+                  <div className="sim-panel-head">
+                    <strong>局面検討（ISMCTS）</strong>
+                    <div className="sim-toolbar-group">
+                      <label className="small muted" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <input
+                          type="checkbox"
+                          checked={useDeckPlan}
+                          onChange={(e) => setUseDeckPlan(e.target.checked)}
+                        />
+                        大局観
+                      </label>
+                      <button
+                        type="button"
+                        className="sim-btn"
+                        onClick={runAnalyze}
+                        disabled={analyzing || current.state.phase === "over"}
+                      >
+                        {analyzing ? "探索中…" : "この局面を検討 (300回)"}
+                      </button>
+                    </div>
+                  </div>
+                  {analysis && analysis.step === current.index && (
+                    <div className="muted small" style={{ marginBottom: 4 }}>
+                      適用プラン：{analysis.planName ?? "なし（汎用探索）"}
+                    </div>
+                  )}
+                  {analysis && analysis.step === current.index && (
+                    <ul className="sim-pv-list">
+                      {analysis.moves.slice(0, 5).map((m, idx) => (
+                        <li key={idx}>
+                          <div className="sim-pv-head">
+                            <span className="sim-choice-label">
+                              {idx === 0 ? "★ " : ""}
+                              {m.label}
+                            </span>
+                            <span className="sim-choice-score">
+                              <span className="sim-score-bar">
+                                <span style={{ width: `${Math.round(m.winRate * 100)}%` }} />
+                              </span>
+                              <span className="sim-score-num">
+                                {(m.winRate * 100).toFixed(0)}% ({m.trials})
+                              </span>
+                            </span>
+                          </div>
+                          {m.pv.length > 1 && <div className="sim-pv-line muted small">読み筋: {m.pv.join(" → ")}</div>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
 
                 <details className="sim-debug" open={showDebug} onToggle={(e) => setShowDebug(e.currentTarget.open)}>
                   <summary className="small muted">デバッグ詳細（Event / Queue / Modifiers）</summary>

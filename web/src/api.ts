@@ -1,6 +1,6 @@
 import type { CardDetail, CardMeta, DeckAnalysis, DeckCard, DeckResponse, DeckSummary, EntryDetail, Format, Ranking, SearchResult } from "./types";
 import type { GameRecord } from "../../src/sim/runner";
-import type { SimGameMeta, SimRunSummary } from "../../src/server/sim-api";
+import type { SimDeckOption, SimDeckSkipped, SimGameMeta, SimRunSummary } from "../../src/server/sim-api";
 import type { EvolveRunDetail, EvolveRunSummary, GraphProfileResponse, GraphSuggestResponse } from "../../src/server/lab-api";
 
 export class ApiError extends Error {
@@ -73,6 +73,7 @@ export const api = {
     call<DeckResponse>(`/api/decks/${encodeURIComponent(id)}/restore`, { method: "POST", json: { version, index } }),
   deleteDeck: (id: string, version: string) => call<{ ok: true }>(`/api/decks/${encodeURIComponent(id)}?${qs({ version })}`, { method: "DELETE" }),
 
+  simDecks: () => call<{ decks: SimDeckOption[]; skipped?: SimDeckSkipped[] }>("/api/sim/decks"),
   simRuns: () => call<{ runs: SimRunSummary[] }>("/api/sim/runs"),
   simRun: (runId: string) => call<{ id: string; summary: SimRunSummary["summary"]; games: SimGameMeta[] }>(`/api/sim/runs/${encodeURIComponent(runId)}`),
   simGame: (runId: string, gameId: string) => call<GameRecord>(`/api/sim/runs/${encodeURIComponent(runId)}/games/${encodeURIComponent(gameId)}`),

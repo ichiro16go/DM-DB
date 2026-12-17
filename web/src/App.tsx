@@ -10,6 +10,7 @@ import { HelpPage } from "./pages/HelpPage";
 import { SimPage } from "./pages/SimPage";
 import { GraphPage } from "./pages/GraphPage";
 import { EvolvePage } from "./pages/EvolvePage";
+import { PlayPage } from "./pages/PlayPage";
 
 function Stats() {
   const meta = useCardMeta();
@@ -37,6 +38,7 @@ export function App() {
           <NavLink to="/sim">棋譜</NavLink>
           <NavLink to="/graph">シナジー</NavLink>
           <NavLink to="/evolve">デッキ改良</NavLink>
+          <NavLink to="/play">AI対戦</NavLink>
           <NavLink to="/quality">データ品質</NavLink>
           <NavLink to="/help">クエリ構文</NavLink>
         </nav>
@@ -52,6 +54,7 @@ export function App() {
           <Route path="/sim" element={<SimPage />} />
           <Route path="/graph" element={<GraphPage />} />
           <Route path="/evolve" element={<EvolvePage />} />
+          <Route path="/play" element={<PlayPage />} />
           <Route path="/quality" element={<QualityPage />} />
           <Route path="/help" element={<HelpPage />} />
           <Route path="*" element={<p className="muted">ページが見つかりません。</p>} />

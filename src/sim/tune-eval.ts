@@ -9,7 +9,9 @@ import { openDb, SearchEngine } from "../search/engine.js";
 import { CardResolver } from "../meta/decklist.js";
 import { DeckStore } from "../decks/store.js";
 import { openStore } from "../storage/object-store.js";
+import type { Agent } from "./agents/agent.js";
 import { greedyAgent } from "./agents/greedy.js";
+import { ismctsAgent } from "./agents/ismcts.js";
 import { fromCardItem, type SimCard } from "./cards.js";
 import { generateDeck, parseCivs } from "./deckgen.js";
 import { Game } from "./engine.js";
@@ -143,9 +145,18 @@ async function main() {
     }
   }
 
+  const agentSpec = arg("agent") ?? "greedy";
+  const makeAgent = (): Agent => {
+    if (agentSpec === "greedy") return greedyAgent();
+    if (agentSpec === "ismcts") return ismctsAgent({ budget: 40 });
+    const m = /^ismcts:(\d+)$/.exec(agentSpec);
+    if (m) return ismctsAgent({ budget: Number(m[1]) });
+    throw new Error(`unknown --agent=${agentSpec} (greedy | ismcts | ismcts:<budget>)`);
+  };
+
   const rng = new Rng(seed);
   const samples: Sample[] = [];
-  const agents: [ReturnType<typeof greedyAgent>, ReturnType<typeof greedyAgent>] = [greedyAgent(), greedyAgent()];
+  const agents: [Agent, Agent] = [makeAgent(), makeAgent()];
 
   for (let i = 0; i < games; i++) {
     const d0 = decks[i % decks.length]!;

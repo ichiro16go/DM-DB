@@ -169,7 +169,7 @@ export function createApp(source: DbSource, opts: AppOptions = {}): Hono<AppEnv>
   });
 
   if (opts.decks) registerDeckRoutes(app, dbOf, opts.decks);
-  if (opts.simDir) registerSimRoutes(app, opts.simDir);
+  if (opts.simDir) registerSimRoutes(app, opts.simDir, { dbOf, decks: opts.decks });
   registerLabRoutes(app, { dbOf, engineOf, graph: opts.graph, evolveDir: opts.evolveDir });
 
   if (opts.meta) {

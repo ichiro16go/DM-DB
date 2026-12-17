@@ -1558,6 +1558,7 @@ table.ranking tr.clickable:hover td {
   }
 }
 
+
 /* ===== Simulation Replay Viewer (/sim) ===== */
 .sim-page {
   display: flex;
@@ -1791,10 +1792,7 @@ table.ranking tr.clickable:hover td {
   border-radius: 6px;
   padding: 0 6px 5px;
   overflow: hidden;
-  transition:
-    transform 0.12s ease,
-    box-shadow 0.12s ease,
-    border-color 0.12s ease;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
 }
 .sim-card:hover {
   border-color: var(--accent);
@@ -2347,6 +2345,176 @@ table.ranking tr.clickable:hover td {
   color: var(--muted);
 }
 
+/* Win-rate chart & position analysis */
+.sim-eval-bar {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sim-eval-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.sim-eval-svg {
+  width: 100%;
+  height: 54px;
+  display: block;
+  cursor: pointer;
+  background: #fafbfd;
+  border-radius: 4px;
+}
+
+.sim-analyze-box {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sim-pv-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+}
+.sim-pv-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sim-pv-line {
+  padding-left: 10px;
+  font-size: 11px;
+  word-break: break-word;
+}
+
+/* Human vs AI Play page (/play) */
+.play-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.play-action-bar {
+  margin-top: 10px;
+  background: var(--panel);
+  border: 2px solid #c9d8ff;
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.play-action-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+}
+.play-resolve-banner {
+  background: #f3f6ff;
+  border: 1px solid #c9d8ff;
+  border-left: 4px solid #3b6ef5;
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.play-resolve-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+  color: #1d3a8a;
+}
+.play-resolve-detail {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.play-resolve-text {
+  margin-top: 3px;
+  padding-top: 4px;
+  border-top: 1px dashed #d5e0ff;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.play-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.play-move-btn {
+  border: 1px solid #b7ccff;
+  background: #f0f5ff;
+  color: #162e66;
+  border-radius: 6px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.play-move-btn:hover {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+.play-move-btn.is-pass {
+  background: #f5f6f8;
+  color: #4b5563;
+  border-color: var(--line);
+  font-weight: 500;
+}
+.play-move-btn.is-pass:hover {
+  background: #e5e7eb;
+  color: #1f2937;
+}
+.play-thinking {
+  font-size: 13px;
+  color: var(--accent);
+  font-weight: 600;
+  padding: 6px 2px;
+}
+.play-result-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 15px;
+}
+.play-hint-box {
+  border-top: 1px dashed var(--line);
+  padding-top: 6px;
+}
+.play-log-panel {
+  max-height: calc(100vh - 150px);
+}
+.play-log-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+.play-log-turn {
+  margin-top: 6px;
+  font-weight: 700;
+  color: #2f5bd3;
+}
 /* ---- シナジー・デッキ改良 ---- */
 .lab-options {
   margin-top: 10px;

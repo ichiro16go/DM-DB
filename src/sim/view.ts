@@ -4,7 +4,7 @@
  * Agents receive only this, so their strength can be compared fairly.
  */
 import type { SimCard } from "./cards.js";
-import { cardOf, other, type GameState, type Phase, type PlayerId } from "./state.js";
+import { activeCard, cardOf, other, type GameState, type Phase, type PlayerId } from "./state.js";
 
 export interface SeenCard {
   iid: number;
@@ -91,7 +91,7 @@ function promptView(s: GameState, me: PlayerId): PromptView | null {
                   : pl.shields.includes(iid)
                     ? "shield"
                     : "deck";
-          const hidden = zone === "shield" || zone === "deck" || (zone === "hand" && owner !== me);
+          const hidden = !pr.reveal && (zone === "shield" || zone === "deck" || (zone === "hand" && owner !== me));
           return { iid, owner, zone, card: hidden ? null : cardOf(s, iid) };
         }),
       };
@@ -104,7 +104,7 @@ export function observe(s: GameState, me: PlayerId): PlayerView {
     return {
       battle: pl.battle.map((c) => ({
         iid: c.iid,
-        card: cardOf(s, c.iid),
+        card: activeCard(s, c.iid),
         tapped: c.tapped,
         sick: c.enteredTurn >= s.turn,
         protected: (c.protectedUntilTurn ?? 0) > s.turn,
