@@ -105,6 +105,14 @@ export const ABILITY_SCORE: Record<AbilityKind, number | ((a: Ability) => number
   rev0Static: 2.0,
   rev0FreeSummon: 2.5,
   noUntap: -1,
+  sinkalize: 0.5,
+  cryMax: 2.5,
+  deckToGraveyard: 1,
+  needsCards: -2,
+  lossReplaceEvolve: 2,
+  leaveReplaceDiscard: 1.5,
+  untapUnderOnLeave: 0.5,
+  shieldCostReduce: 1.5,
 };
 
 /**

@@ -17,7 +17,7 @@ import {
 export type Action =
   | { type: "charge"; iid: number }
   | { type: "skipCharge" }
-  | { type: "summon"; iid: number; mana?: number[]; on?: number; bad?: boolean; sacrifices?: number[] }
+  | { type: "summon"; iid: number; mana?: number[]; on?: number; bad?: boolean; sacrifices?: number[]; shields?: number }
   | { type: "summonFromMana"; iid: number; source: number; mana?: number[]; on?: number }
   | { type: "summonFromHyperspatial"; iid: number; mana?: number[]; on?: number }
   | { type: "pandoraShift"; iid: number; mana?: number[] }
@@ -136,7 +136,12 @@ function otherHandCards(s: GameState, p: PlayerId, card: SimCard): number {
 }
 
 /** Summon payment for `card` by `p` after G・ゼロ, B・A・D, ササゲール, and active/static cost discounts (minimum cost 1 when discounted). */
-export function effectiveCreaturePayment(s: GameState, p: PlayerId, card: SimCard, opts?: { bad?: boolean; sacrifices?: number[] }): FacePayment {
+export function effectiveCreaturePayment(
+  s: GameState,
+  p: PlayerId,
+  card: SimCard,
+  opts?: { bad?: boolean; sacrifices?: number[]; shields?: number },
+): FacePayment {
   for (const a of card.abilities) {
     if (a.kind === "gZero") {
       if (a.handOnlySelf) {
@@ -170,6 +175,7 @@ export function effectiveCreaturePayment(s: GameState, p: PlayerId, card: SimCar
       }
     }
     if (opts?.bad && a.kind === "bad") discount += a.amount;
+    if (opts?.shields && a.kind === "shieldCostReduce") discount += Math.min(opts.shields, a.max, s.players[p].shields.length);
   }
   if (opts?.sacrifices?.length && hasRace(card.races, "ディスペクター")) {
     for (const sid of opts.sacrifices) discount += sasageruValue(s, sid);
@@ -227,11 +233,34 @@ export function mugetsuCandidates(s: GameState, p: PlayerId, trigger: "madoguPla
 }
 
 export const isEvolutionCreature = (c: Creature) => !!(c.under && c.under.length > 0);
-export const mustEvolve = (card: SimCard) => card.abilities.some((a) => a.kind === "evo");
+export const mustEvolve = (card: SimCard) => card.abilities.some((a) => a.kind === "evo" && !a.noBase);
+/** 進化クリーチャー (including スター進化 / 禁断スター進化 / S-MAX進化; not NEO) */
+export const isEvolutionCard = (card: SimCard) => card.type === "creature" && card.abilities.some((a) => a.kind === "evo");
+
+/** Battle-zone elements an evolution creature may go on: creatures, and tamaseeds with シンカライズ. */
+function evoBaseOk(s: GameState, c: Creature): boolean {
+  if (isCreatureOnBoard(s, c)) return true;
+  const ac = activeCard(s, c.iid);
+  return isElementActive(c) && ac.type === "tamaseed" && has(ac, "sinkalize");
+}
+
+/** モモキングダムX: fewer cards in it than required → cannot attack and cannot be chosen by the opponent. */
+export function lacksCards(card: SimCard, c: Creature): boolean {
+  const need = card.abilities.find((a) => a.kind === "needsCards");
+  return !!need && need.kind === "needsCards" && 1 + (c.under?.length ?? 0) < need.n;
+}
+
+/** カレイコの黒像: cards put from a deck into a zone other than the hand go to the graveyard instead. */
+export const deckToGraveyardActive = (s: GameState) =>
+  ([0, 1] as PlayerId[]).some((p) => s.players[p].battle.some((c) => isElementActive(c) && has(activeCard(s, c.iid), "deckToGraveyard")));
 
 /** True when opponent's per-turn creature entry limit (一音の妖精 / クリン・ラビィ等) prevents `p` from putting more creatures into battle. */
 export function creatureLimitReached(s: GameState, p: PlayerId): boolean {
   const opp = other(p);
+  // キャンベロ: 「次の相手のターン中、相手はクリーチャーを1体までしか出せない」 (active once that turn has started)
+  for (const l of s.playerLocks) {
+    if (l.player === p && l.kind === "creatureLimit" && !l.pending && s.creaturesEnteredThisTurn[p] >= (l.max ?? 1)) return true;
+  }
   for (const c of s.players[opp].battle) {
     for (const a of activeCard(s, c.iid).abilities) {
       if (a.kind === "oppLimit" && a.what === "creature" && (!a.requiresEvo || isEvolutionCreature(c))) {
@@ -286,6 +315,7 @@ export function invasionCandidates(s: GameState, p: PlayerId, attackerIid: numbe
       if (!atk.civs.some((civ) => inv.civs.includes(civ))) continue;
       // 「侵略：火のクリーチャー」: any creature of the civilization
       if (inv.race !== "クリーチャー" && !hasRace(atk.races, inv.race)) continue;
+      if (inv.minCost !== undefined && atk.cost < inv.minCost) continue;
       seen.add(c.id);
       out.push(iid);
     }
@@ -415,8 +445,9 @@ export function canUseOniEndCast(s: GameState, p: PlayerId, iid: number): boolea
   if (!s.pendingAttack || !s.pendingAttack.oniEndAtDeclare || !s.pendingAttack.handAtDeclare[p].includes(iid)) return false;
   const card = cardOf(s, iid);
   const sf = spellFaceOf(card);
-  if (!sf || spellsLocked(s, p, sf)) return false;
-  const ab = sf.abilities.find((a) => a.kind === "oniEndCast");
+  // 一王二命三眼槍の封: a tamaseed played this way
+  const abilities = card.type === "tamaseed" ? card.abilities : sf && !spellsLocked(s, p, sf) ? sf.abilities : [];
+  const ab = abilities.find((a) => a.kind === "oniEndCast");
   if (!ab || ab.kind !== "oniEndCast") return false;
   const mana = s.players[p].mana;
   return ab.requiredManaCivs.every((civ) => mana.some((m) => cardOf(s, m.iid).civs.includes(civ)));
@@ -424,7 +455,8 @@ export function canUseOniEndCast(s: GameState, p: PlayerId, iid: number): boolea
 
 /** Cards in `p`'s hand that can S・バック by discarding `shieldIid` (deduplicated by card id). */
 export function sBackCandidates(s: GameState, p: PlayerId, shieldIid: number): number[] {
-  const shieldCivs = cardOf(s, shieldIid).civs;
+  const shieldCard = cardOf(s, shieldIid);
+  const shieldCivs = shieldCard.civs;
   const seen = new Set<string>();
   const out: number[] = [];
   for (const iid of s.players[p].hand) {
@@ -433,7 +465,7 @@ export function sBackCandidates(s: GameState, p: PlayerId, shieldIid: number): n
     if (seen.has(c.id)) continue;
     const sb = c.abilities.find((a) => a.kind === "sBack");
     if (!sb || sb.kind !== "sBack") continue;
-    if (!shieldCivs.some((civ) => sb.civs.includes(civ))) continue;
+    if (!shieldCivs.some((civ) => sb.civs.includes(civ)) && !sb.races?.some((r) => hasRace(shieldCard.races, r))) continue;
     const sf = spellFaceOf(c);
     if (c.type === "spell" && sf && spellsLocked(s, p, sf)) continue;
     seen.add(c.id);
@@ -506,19 +538,25 @@ export const isSick = (s: GameState, c: Creature) => !(c.under && c.under.length
 export function evoTargets(s: GameState, p: PlayerId, card: { abilities: import("./abilities.js").Ability[] }): number[] {
   const evo = card.abilities.find((a) => a.kind === "evo");
   if (evo && evo.kind === "evo") {
+    if (evo.noBase) return [];
     return s.players[p].battle
       .filter((c) => {
-        if (!isCreatureOnBoard(s, c)) return false;
+        if (!evoBaseOk(s, c)) return false;
         const bc = activeCard(s, c.iid);
         if (evo.race && !hasRace(bc.races, evo.race)) return false;
         if (evo.civs && !bc.civs.some((civ) => evo.civs!.includes(civ))) return false;
+        if (evo.anyRaces || evo.anyCivs) {
+          const raceOk = !!evo.anyRaces?.some((r) => hasRace(bc.races, r));
+          const civOk = !!evo.anyCivs?.some((cv) => bc.civs.includes(cv));
+          if (!raceOk && !civOk) return false;
+        }
         return true;
       })
       .map((c) => c.iid);
   }
   const neo = card.abilities.find((a) => a.kind === "neoEvo");
   if (!neo || neo.kind !== "neoEvo") return [];
-  return s.players[p].battle.filter((c) => isCreatureOnBoard(s, c) && cardOf(s, c.iid).civs.some((civ) => neo.civs.includes(civ))).map((c) => c.iid);
+  return s.players[p].battle.filter((c) => evoBaseOk(s, c) && activeCard(s, c.iid).civs.some((civ) => neo.civs.includes(civ))).map((c) => c.iid);
 }
 
 /** D・D・D payment spec of a card, or null. */
@@ -543,6 +581,7 @@ export function attackTargets(s: GameState, c: Creature): ("player" | number)[] 
     if (l.player === s.active && l.kind === "attackBlockLimit" && s.attacksThisTurn[s.active] >= (l.max ?? 1)) return [];
   }
   const card = activeCard(s, c.iid);
+  if (lacksCards(card, c)) return [];
   const ignoreLock = s.players[s.active].battle.some((b) => isElementActive(b) && has(activeCard(s, b.iid), "ignoreCannotAttack"));
   if (c.tapped || cannotAttackAny(card) || (!ignoreLock && hasMod(s, c.iid, "cannotAttack"))) return [];
   // ～進封せし大悪魔～: 相手のクリーチャーは出たターン、攻撃できない
@@ -575,6 +614,13 @@ export function attackTargets(s: GameState, c: Creature): ("player" | number)[] 
     if (t.tapped || untappedOk) out.push(t.iid);
   }
   return out;
+}
+
+/** 「コストの合計がN以下になるように」: whether picking `iid` keeps the picked cards' total cost within the budget. */
+export function pickFitsBudget(s: GameState, pr: { picked: number[]; totalCostMax?: number }, iid: number): boolean {
+  if (pr.totalCostMax === undefined) return true;
+  const used = pr.picked.reduce((sum, x) => sum + cardOf(s, x).cost, 0);
+  return used + cardOf(s, iid).cost <= pr.totalCostMax;
 }
 
 /** Creatures of `defender` that may block the attack (blocker: any attack; guardman: attacks on its other creatures). */
@@ -637,11 +683,19 @@ export function legalActions(s: GameState): Action[] {
         if (!limitCreatures && c.type === "creature") {
           const basePay = effectiveCreaturePayment(s, s.active, c);
           const evos = evoTargets(s, s.active, c);
-          const pushSummon = (opts?: { bad?: boolean; sacrifices?: number[] }) => {
+          const pushSummon = (opts?: { bad?: boolean; sacrifices?: number[]; shields?: number }) => {
             if (!mustEvolve(c)) out.push({ type: "summon", iid, ...opts });
             for (const on of evos) out.push({ type: "summon", iid, on, ...opts });
           };
           if (planPayment(s, me.mana, basePay) !== null) pushSummon();
+          // グレイテスト・ジャオウガ: choose own shields to reduce the cost (they go to hand when it enters)
+          const scr = c.abilities.find((x) => x.kind === "shieldCostReduce");
+          if (scr && scr.kind === "shieldCostReduce") {
+            for (let k = 1; k <= Math.min(scr.max, me.shields.length); k++) {
+              const pay = effectiveCreaturePayment(s, s.active, c, { shields: k });
+              if (pay.cost < basePay.cost && planPayment(s, me.mana, pay) !== null) pushSummon({ shields: k });
+            }
+          }
           // B・A・D summon
           if (has(c, "bad")) {
             const badPay = effectiveCreaturePayment(s, s.active, c, { bad: true });
@@ -853,7 +907,7 @@ export function legalActions(s: GameState): Action[] {
             { type: "mode", index: 1 },
           ];
         case "pick": {
-          const left = pr.candidates.filter((iid) => !pr.picked.includes(iid));
+          const left = pr.candidates.filter((iid) => !pr.picked.includes(iid) && pickFitsBudget(s, pr, iid));
           const out: Action[] = pr.picked.length < pr.max ? left.map((iid): Action => ({ type: "pick", iid })) : [];
           if (pr.picked.length >= pr.min || left.length === 0) out.push({ type: "donePicking" });
           return out;

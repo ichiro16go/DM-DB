@@ -23,6 +23,7 @@ interface TriggerMatch {
   includeNonCreature?: boolean;
   triggerRace?: string;
   triggerCiv?: Civ;
+  otherOnly?: boolean;
   summonOnly?: boolean;
   oncePerTurn?: boolean;
   oncePerGame?: "finalDeclaration" | "mugetsu99";
@@ -70,6 +71,7 @@ const TRIGGER_PREFIXES: [RegExp, TriggerMatch][] = [
   [/^自分の他の火のクリーチャーが攻撃する時、/, { when: ["ownOtherAttack"], triggerCiv: "火" }],
   [/^各ターン、このクリーチャーの最初の攻撃の終わりに、/, { when: ["attackEnd"], oncePerTurn: true }],
   [/^このクリーチャーの攻撃の終わりに、/, { when: ["attackEnd"] }],
+  [/^鬼エンド\s*[:：]\s*このクリーチャーの攻撃の終わりに、シールドが1つもないプレイヤーがいれば、/, { when: ["attackEnd"], condition: "oniEnd" }],
   [/^このクリーチャーがブロックした時、/, { when: ["block"] }],
   [/^このクリーチャーが破壊された時、/, { when: ["destroyed"] }],
   [/^カードが自分のシールドゾーンに置かれた時、/, { when: ["shieldAdded"] }],
@@ -90,6 +92,12 @@ const CONDITION_PREFIXES: [RegExp, Condition][] = [
 export function splitTrigger(line: string): (TriggerMatch & { body: string }) | null {
   // シビルカウントN：the condition below carries the count
   line = line.replace(/^シビルカウント\s*\d+\s*[:：]\s*/, "");
+  const otherRaceM = line.match(/^自分の他の(.+?)が出た時、/);
+  if (otherRaceM) {
+    return { when: ["ownEnter"], triggerRace: otherRaceM[1]!.trim(), otherOnly: true, body: line.slice(otherRaceM[0].length) };
+  }
+  const stackM = line.match(/^このクリーチャーに含まれるカードが(\d+)枚になった時、/);
+  if (stackM) return { when: ["stackReached"], conditionCount: Number(stackM[1]), body: line.slice(stackM[0].length) };
   const ownRaceM = line.match(/^各ターンに1度、自分の(.+?)が出た時、/);
   if (ownRaceM) {
     return { when: ["ownEnter"], oncePerTurn: true, triggerRace: ownRaceM[1]!.trim(), body: line.slice(ownRaceM[0].length) };
@@ -305,6 +313,60 @@ export function parseSentence(raw: string, ctx: Ctx): Step[] | null {
     ];
   }
   if (s === "このクリーチャーを破壊する") return [{ op: "destroy", target: "self" }];
+  if ((m = s.match(/^自分の山札の上から進化ではない(.+?)が出るまで表向きにし、それをこのクリーチャーの下に置く$/)))
+    return [{ op: "revealUntilUnder", race: m[1]!.trim() }];
+  if (s === "山札をシャッフルする") return [{ op: "shuffleDeck" }];
+  if (s === "自分の山札の上から1枚目を表向きにしてこのクリーチャーの下に置いてもよい") return [{ op: "deckTopUnder", optional: true }];
+  if ((m = s.match(/^このターン、相手のクリーチャーすべてのパワーを-(\d+)する$/))) {
+    const as = newVar(ctx);
+    return [
+      { op: "select", as, from: { zone: "battle", owner: "opponent", filter: { type: "creature" } }, count: "all" },
+      { op: "power", target: as, plus: -Number(m[1]), until: "endOfTurn" },
+    ];
+  }
+  if (s === "このクリーチャーをアンタップする") return [{ op: "untap", target: "self" }];
+  if ((m = s.match(/^次の相手のターン中、相手はクリーチャーを(\d+)体までしか出せない$/))) return [{ op: "limitOppCreatures", max: Number(m[1]) }];
+  if ((m = s.match(/^カードを(\d+)枚引き、コスト(\d+)以下の(.+?)を1つ、自分の墓地から出す$/))) {
+    const as = newVar(ctx);
+    return [
+      { op: "draw", n: Number(m[1]) },
+      {
+        op: "select",
+        as,
+        from: { zone: "graveyard", owner: "self", filter: { maxCost: Number(m[2]), race: m[3]!.trim(), types: ["creature", "tamaseed"] } },
+        count: 1,
+      },
+      { op: "toBattle", target: as },
+    ];
+  }
+  if ((m = s.match(/^自分のシールドゾーンにあるカードを(\d+)枚マナゾーンに置く$/))) {
+    const as = newVar(ctx);
+    return [
+      { op: "select", as, from: { zone: "shield", owner: "self" }, count: Number(m[1]) },
+      { op: "toMana", target: as },
+    ];
+  }
+  if ((m = s.match(/^自分のマナゾーンにあるカードの枚数以下のコストの進化(.+?)・クリーチャーを1体、自分のマナゾーンから出す$/))) {
+    const as = newVar(ctx);
+    return [
+      {
+        op: "select",
+        as,
+        from: { zone: "mana", owner: "self", filter: { type: "creature", evolution: true, race: m[1]!.trim(), costAtMostOwnMana: true } },
+        count: 1,
+      },
+      { op: "toBattle", target: as },
+    ];
+  }
+  if (s === "こうして表向きにしたカード以下のコストの相手のクリーチャーまたはタマシードを1つ選び、破壊する") {
+    const revealed = ctx.last;
+    if (!revealed) return null;
+    const as = newVar(ctx);
+    return [
+      { op: "select", as, from: { zone: "battle", owner: "opponent", filter: { types: ["creature", "tamaseed"], maxCostOfRef: revealed } }, count: 1 },
+      { op: "destroy", target: as },
+    ];
+  }
   // object omitted: the source creature (「このクリーチャーがアンタップしていれば、手札に戻す」)
   if (s === "手札に戻す") return [{ op: "toHand", target: "self" }];
   if ((m = s.match(/^自分の手札を(\d+)枚捨ててもよい$/))) return [{ op: "discard", player: "self", n: Number(m[1]), random: false, optional: true }];
@@ -752,6 +814,24 @@ export function parseBody(body: string, ctx: Ctx): Step[] | null {
         i += 1;
         continue;
       }
+      // 「その中から進化クリーチャー(またはタマシード)を1体(1つ)表向きにし(てから)、手札に加えてもよい。」 (ヘルコプ太の心絵 / 終来王鬼 ジャオウガ)
+      const pickEvoM = nextS.match(/^その中から進化クリーチャー(またはタマシード)?を(\d+)(?:体|つ)表向きにし(?:てから|、)手札に加えてもよい。$/);
+      const restBottom = sentences[i + 2]?.match(/^残りを(?:好きな順序で)?山札の下に置く。$/);
+      if (pickEvoM && restBottom) {
+        const as = newVar(ctx);
+        out.push({
+          op: "lookTop",
+          as,
+          n: Number(lookM[1]),
+          filter: pickEvoM[1] ? { evolutionOrTamaseed: true } : { type: "creature", evolution: true },
+          count: Number(pickEvoM[2]),
+          upTo: true,
+          to: "hand",
+          rest: "deckBottom",
+        });
+        i += 2;
+        continue;
+      }
       const pickM = nextS.match(/^その中から、(コスト(\d+)以下の)?(クリーチャー|呪文|カード)を(\d+)(?:体|枚)(まで)?(出す|手札に加える)。$/);
       if (pickM) {
         const as = newVar(ctx);
@@ -812,6 +892,25 @@ export function parseBody(body: string, ctx: Ctx): Step[] | null {
       }
     }
 
+    // 「自分の手札を1枚捨て、カードを2枚引く。こうしてパワー6000以上のクリーチャーを捨てたら、コストの合計が6以下になるように相手のエレメントを好きな数選び、破壊する。」 (ドファドファ叩くナウ)
+    const lootM = cur.match(/^自分の手札を(\d+)枚捨て、カードを(\d+)枚引く。$/);
+    const ifPowerM = sentences[i + 1]?.match(
+      /^こうしてパワー(\d+)以上のクリーチャーを捨てたら、コストの合計が(\d+)以下になるように相手のエレメントを好きな数選び、破壊する。$/,
+    );
+    if (lootM && ifPowerM) {
+      const discarded = newVar(ctx);
+      const targets = newVar(ctx);
+      out.push(
+        { op: "select", as: discarded, from: { zone: "hand", owner: "self" }, count: Number(lootM[1]) },
+        { op: "toGraveyard", target: discarded },
+        { op: "draw", n: Number(lootM[2]) },
+        { op: "ifRef", ref: discarded, filter: { type: "creature", minPower: Number(ifPowerM[1]) } },
+        { op: "select", as: targets, from: { zone: "battle", owner: "opponent" }, count: "all", upTo: true, totalCostMax: Number(ifPowerM[2]) },
+        { op: "destroy", target: targets },
+      );
+      i += 1;
+      continue;
+    }
     // 「自分の手札を1枚捨てる。それができなければ、このクリーチャーを破壊する。」 (クミタテ・チュリス)
     if (cur === "それができなければ、このクリーチャーを破壊する。") {
       const last = out[out.length - 1];
@@ -841,8 +940,13 @@ export function parseBody(body: string, ctx: Ctx): Step[] | null {
           break;
         }
       }
-      if (optIdx < 0) return null;
-      out[optIdx]!.abortOnDecline = true;
+      if (optIdx >= 0) out[optIdx]!.abortOnDecline = true;
+      else {
+        // 「…を1枚マナゾーンに置く。そうしたら、」: continue only if something was selected
+        const sel = [...out].reverse().find((x) => x.op === "select");
+        if (!sel || sel.op !== "select") return null;
+        sel.abortIfEmpty = true;
+      }
       sentence = sentence.slice("そうしたら、".length);
     }
 
@@ -894,11 +998,26 @@ export function parseCardText(lines: string[], isSpell: boolean): ParsedCard {
       else unsupported.push(raw);
       continue;
     }
-    const line = normalizeLine(raw);
+    let line = normalizeLine(raw);
     if (!line) continue;
-    if (NAMED[line]) {
+    // 禁断スター進化: a star evolution creature that needs no base, with a 「出た時」 ability on the same line
+    const forbiddenStar = line.match(/^禁断スター進化\s*[:：]\s*(.+)$/);
+    if (forbiddenStar) {
+      abilities.push({ kind: "evo", star: true, noBase: true });
+      line = forbiddenStar[1]!;
+    }
+    if (
+      /^CRY-S-MAX進化\s*[:：]\s*自分がゲームに負ける時またはこのクリーチャーが離れる時、かわりに自分の表向きのカードを3枚破壊するか、自分のシールドを1つ墓地に置いてもよい。$/.test(
+        line,
+      )
+    ) {
+      abilities.push({ kind: "evo", noBase: true, sMax: true }, { kind: "cryMax" });
+      continue;
+    }
+    const named = NAMED[line];
+    if (named) {
       if (line === "スーパー・S・トリガー") superTrigger = true;
-      abilities.push(NAMED[line]);
+      abilities.push(named);
       continue;
     }
     const kw = parseAbilityLine(raw);
@@ -952,6 +1071,7 @@ export function parseCardText(lines: string[], isSpell: boolean): ParsedCard {
             ...(trig.includeNonCreature ? { includeNonCreature: true } : {}),
             ...(trig.triggerRace ? { triggerRace: trig.triggerRace } : {}),
             ...(trig.triggerCiv ? { triggerCiv: trig.triggerCiv } : {}),
+            ...(trig.otherOnly ? { otherOnly: true } : {}),
             ...(trig.summonOnly && when === "enter" ? { summonOnly: true } : {}),
             ...(trig.oncePerTurn ? { oncePerTurn: true } : {}),
             ...(trig.oncePerGame ? { oncePerGame: trig.oncePerGame } : {}),

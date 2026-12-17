@@ -95,6 +95,8 @@ export type Prompt =
       max: number;
       reveal?: boolean;
       lookTop?: { looked: number[]; to: "battle" | "hand" | "mekraid"; rest: "deckBottom" | "graveyard" | "mana" };
+      /** 「コストの合計がN以下になるように」 */
+      totalCostMax?: number;
     };
 
 /** What to do after the pending abilities are resolved (data only, so the state stays cloneable). */
@@ -120,8 +122,10 @@ export interface Modifier {
 /** A temporary player-level restriction (e.g. ジャミング・チャフ / すべて見えているぞ！ / ライバック). */
 export interface PlayerLock {
   player: PlayerId;
-  kind: "cannotCastSpells" | "attackBlockLimit" | "cannotLose";
+  kind: "cannotCastSpells" | "attackBlockLimit" | "cannotLose" | "creatureLimit";
   max?: number;
+  /** waits for `player`'s next turn to start (「次の相手のターン中」); `expires` is set then */
+  pending?: boolean;
   expires: { turn: number; at: "end" | "start" };
 }
 /** A temporary summon cost discount (e.g. 鬼寄せの術: next Darkness/Fire creature costs 4 less). */
@@ -352,6 +356,7 @@ function clonePrompt(pr: Prompt): Prompt {
         min: pr.min,
         max: pr.max,
         ...(pr.reveal ? { reveal: true } : {}),
+        ...(pr.totalCostMax !== undefined ? { totalCostMax: pr.totalCostMax } : {}),
         ...(pr.lookTop ? { lookTop: { ...pr.lookTop, looked: pr.lookTop.looked.slice() } } : {}),
       };
   }

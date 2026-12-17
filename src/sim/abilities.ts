@@ -46,6 +46,8 @@ export type Ability =
       triggerRace?: string;
       /** ownOtherAttack: only when the attacker has this civilization */
       triggerCiv?: Civ;
+      /** ownEnter: not when this card itself enters (「自分の他の…が出た時」) */
+      otherOnly?: boolean;
       summonOnly?: boolean;
       oncePerTurn?: boolean;
       oncePerGame?: "finalDeclaration" | "mugetsu99";
@@ -102,15 +104,35 @@ export type Ability =
   /** 鬼エンド：攻撃時、手札からコストを支払わずに唱える呪文 (百鬼の邪王門) */
   | { kind: "oniEndCast"; requiredManaCivs: Civ[] }
   /** S・バック：指定文明のカードをシールドから手札に加える時、それを捨ててコストを支払わずに実行 */
-  | { kind: "sBack"; civs: Civ[] }
+  | { kind: "sBack"; civs: Civ[]; races?: string[] }
   /** 相手のカードがマナゾーンやバトルゾーンにタップして置かれる・出る */
-  | { kind: "oppEntersTapped"; mana?: boolean; battle?: boolean }
+  | { kind: "oppEntersTapped"; mana?: boolean; battle?: boolean; oniTime?: boolean }
   /** 離れる時、かわりに自分の他のクリーチャーを1体破壊してもよい (アーテル・ゴルギーニ) */
   | { kind: "leaveReplaceSacrifice" }
   /** バトルゾーンにある間、指定文明のカードのS・トリガーを誰も使えない (ギガボルバ) */
   | { kind: "lockShieldTrigger"; civs: Civ[] }
-  /** 通常進化: must evolve onto a matching creature on board */
-  | { kind: "evo"; race?: string; civs?: Civ[] }
+  /**
+   * 進化: onto a matching creature on board (race AND civs). スター進化: onto a creature with any of
+   * `anyRaces` / `anyCivs`, and when it leaves only the top card leaves. `noBase`: needs no base
+   * (禁断スター進化 / S-MAX進化). `sMax`: only one S-MAX evolution creature per player.
+   */
+  | { kind: "evo"; race?: string; civs?: Civ[]; anyRaces?: string[]; anyCivs?: Civ[]; star?: boolean; noBase?: boolean; sMax?: boolean }
+  /** シンカライズ: this tamaseed can be an evolution base as if it were a creature */
+  | { kind: "sinkalize" }
+  /** CRY-S-MAX進化: when its owner would lose or it would leave, may destroy 3 own face-up cards or put 1 own shield into the graveyard instead */
+  | { kind: "cryMax" }
+  /** カレイコの黒像: cards put from any deck into a zone other than the hand go to the graveyard instead */
+  | { kind: "deckToGraveyard" }
+  /** モモキングダムX: cannot attack and cannot be chosen by the opponent unless it contains `n` cards */
+  | { kind: "needsCards"; n: number }
+  /** 三眼槍の封: when its owner would lose, may put a hand creature (race, cost <= maxCost) that can evolve from this onto it instead */
+  | { kind: "lossReplaceEvolve"; race: string; maxCost: number }
+  /** ゴウケン齋: when it would leave the battle zone, may discard 1 card instead */
+  | { kind: "leaveReplaceDiscard" }
+  /** キャンベロ: when it leaves, untap the creature that was under it */
+  | { kind: "untapUnderOnLeave" }
+  /** グレイテスト・ジャオウガ: choose up to `max` own shields when summoning: -1 cost each, they go to hand on entering (no S・トリガー) */
+  | { kind: "shieldCostReduce"; max: number }
   /** G・ゼロ: free summon when `count` own creatures of the race / civilization are on board; マスターG・G・G: when this is the only card in hand */
   | { kind: "gZero"; race?: string; civ?: Civ; count: number; handOnlySelf?: boolean }
   /** 常在コスト軽減 (アシステスト・シネラリア / クロカミ等) */
@@ -152,7 +174,7 @@ export type Ability =
       count?: number;
     }
   /** 侵略 / S級侵略 (レッドゾーンF / ブラックゾーン / バイオレットゾーン) */
-  | { kind: "invasion"; civs: Civ[]; race: string; zones: ("hand" | "graveyard" | "hyperspatial")[] }
+  | { kind: "invasion"; civs: Civ[]; race: string; minCost?: number; zones: ("hand" | "graveyard" | "hyperspatial")[] }
   /** 攻撃中、相手はG・ストライクを使えない (レッドゾーンF) */
   | { kind: "blockGStrikeWhileAttacking" }
   /** パンドラ・シフト (超次元の王家) */
@@ -339,12 +361,13 @@ export const ABILITY_TABLE: Rule[] = [
     make: () => ({ kind: "oniEndStatic", grants: ["blocker", "slayer"] }),
   },
   {
-    re: /^鬼エンド\s*[:：]\s*クリーチャーが攻撃する時、シールドが1つもないプレイヤーがいて、自分のマナゾーンに(.+?)文明があれば、この呪文を自分の手札からコストを支払わずに唱えてもよい。$/,
+    re: /^鬼エンド\s*[:：]\s*クリーチャーが攻撃する時、シールドが1つもないプレイヤーがいて、自分のマナゾーンに(.+?)文明があれば、この(?:呪文|タマシード)を自分の手札からコストを支払わずに(?:唱え|実行し)てもよい。$/,
     make: (m) => ({ kind: "oniEndCast", requiredManaCivs: parseCivList(m[1]!) }),
   },
   {
     re: /^S・バック\s*[:：]\s*(.+)$/,
-    make: (m) => ({ kind: "sBack", civs: parseCivList(m[1]!) }),
+    // 「S・バック：闇」 = civilization; 「S・バック：デモニオ」 = race
+    make: (m) => (ALL_CIVS.some((c) => m[1]!.includes(c)) ? { kind: "sBack", civs: parseCivList(m[1]!) } : { kind: "sBack", civs: [], races: [m[1]!.trim()] }),
   },
   {
     re: /^相手のカードは、マナゾーンにタップして置かれ、バトルゾーンにタップして出る。$/,
@@ -363,12 +386,57 @@ export const ABILITY_TABLE: Rule[] = [
     make: (m) => ({ kind: "lockShieldTrigger", civs: parseCivList(m[1]!) }),
   },
   {
+    re: /^スター進化\s*[:：]\s*(.+?)の、クリーチャー1体の上に置く。$/,
+    make: (m) => {
+      const words = m[1]!
+        .split(/、|または/)
+        .map((w) => w.trim())
+        .filter(Boolean);
+      const anyCivs = words.filter((w): w is Civ => (ALL_CIVS as string[]).includes(w));
+      const anyRaces = words.filter((w) => !(ALL_CIVS as string[]).includes(w));
+      return { kind: "evo", star: true, ...(anyRaces.length ? { anyRaces } : {}), ...(anyCivs.length ? { anyCivs } : {}) };
+    },
+  },
+  { re: /^シンカライズ$/, make: () => ({ kind: "sinkalize" }) },
+  {
+    re: /^いずれかのプレイヤーの山札から、手札以外のゾーンにカードが置かれる時、かわりにそのプレイヤーはそのカードを墓地に置く。$/,
+    make: () => ({ kind: "deckToGraveyard" }),
+  },
+  {
+    re: /^このクリーチャーは、カードが(\d+)枚以上含まれていなければ、攻撃できず、相手に選ばれない。$/,
+    make: (m) => ({ kind: "needsCards", n: Number(m[1]) }),
+  },
+  {
+    re: /^自分がゲームに負ける時、かわりにこのタマシードから進化できるコスト(\d+)以下の(.+?)・クリーチャーを1体、自分の手札からこの上に置いてもよい。$/,
+    make: (m) => ({ kind: "lossReplaceEvolve", maxCost: Number(m[1]), race: m[2]!.trim() }),
+  },
+  {
+    re: /^このクリーチャーがバトルゾーンを離れる時、かわりに自分の手札を1枚捨ててもよい。$/,
+    make: () => ({ kind: "leaveReplaceDiscard" }),
+  },
+  {
+    re: /^鬼タイム\s*[:：]\s*自分と相手のシールドの数が合計6つ以下なら、相手のクリーチャーはタップしてバトルゾーンに出る。$/,
+    make: () => ({ kind: "oppEntersTapped", battle: true, oniTime: true }),
+  },
+  {
+    re: /^このクリーチャーが離れた時、その下にあったクリーチャーをアンタップする。$/,
+    make: () => ({ kind: "untapUnderOnLeave" }),
+  },
+  {
+    re: /^このクリーチャーを召喚する時、自分のシールドを(\d+)つまで選ぶ。選んだシールド1つにつき、このクリーチャーの召喚コストを1少なくする。このクリーチャーが出た時、選んだシールドを手札に加える。その「S・トリガー」は使えない。$/,
+    make: (m) => ({ kind: "shieldCostReduce", max: Number(m[1]) }),
+  },
+  {
     re: /^進化\s*[:：]\s*(.+?)・クリーチャー1体の上に置く。$/,
     make: (m) => ({ kind: "evo", race: m[1]!.trim() }),
   },
   {
     re: /^進化\s*[:：]\s*(.+?)のクリーチャー1体の上に置く。$/,
     make: (m) => ({ kind: "evo", civs: parseCivList(m[1]!) }),
+  },
+  {
+    re: /^侵略\s*[:：]\s*(光|水|闇|火|自然)のコスト(\d+)以上の(.+)$/,
+    make: (m) => ({ kind: "invasion", civs: [m[1] as Civ], race: m[3]!.trim(), minCost: Number(m[2]), zones: ["hand"] }),
   },
   {
     re: /^侵略\s*[:：]\s*(.+?)の(.+)$/,
@@ -607,6 +675,7 @@ export const TRIGGER_LABEL: Record<Trigger, string> = {
   attack: "攻撃する時",
   ownOtherAttack: "自分の他が攻撃する時",
   attackEnd: "攻撃の終わり",
+  stackReached: "カードがN枚になった時",
   block: "ブロックした時",
   destroyed: "破壊された時",
   shieldAdded: "シールド追加時",
@@ -704,6 +773,9 @@ export function abilityLabel(a: Ability): string {
     case "lockShieldTrigger":
       return `${a.civs.join("/")}ST封じ`;
     case "evo":
+      if (a.sMax) return "S-MAX進化";
+      if (a.noBase) return "禁断スター進化";
+      if (a.star) return `スター進化(${[...(a.anyRaces ?? []), ...(a.anyCivs ?? [])].join("/")})`;
       return `進化(${a.race ?? a.civs?.join("/") ?? ""})`;
     case "gZero":
       return a.handOnlySelf ? "マスターG・G・G" : `G・ゼロ(${a.race ?? a.civ}${a.count})`;
@@ -764,6 +836,22 @@ export function abilityLabel(a: Ability): string {
       return `${[...(a.races ?? []), ...(a.civs ?? [])].join("/")}SA付与`;
     case "noUntap":
       return "アンタップしない";
+    case "sinkalize":
+      return "シンカライズ";
+    case "cryMax":
+      return "CRY-S-MAX";
+    case "deckToGraveyard":
+      return "山札→墓地置換";
+    case "needsCards":
+      return `${a.n}枚未満で攻撃不可`;
+    case "lossReplaceEvolve":
+      return "敗北時進化置換";
+    case "leaveReplaceDiscard":
+      return "離れる時手札捨て";
+    case "untapUnderOnLeave":
+      return "離れた時下をアンタップ";
+    case "shieldCostReduce":
+      return `盾選択軽減(${a.max})`;
     case "gBreaker":
       return "G・ブレイカー";
     case "oppCannotAttackEnteredTurn":
