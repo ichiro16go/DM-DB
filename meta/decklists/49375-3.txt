@@ -1,0 +1,26 @@
+# event: 49375
+# placement: 3
+# archetype: リースサムライ
+# meta-archetype: サムライ
+# player: ザラス
+# format: original
+# rank: 3位
+# date: 2026-12-08
+# event-name: からたちCS inカードショップはっち
+# source: https://supersolenoid.jp/blog-entry-49375.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261206zit-43qqq-3.jpg
+# status: complete
+# transcribed: claude 2026-12-14
+4 ARA結-510
+4 ROYAL-減亜5
+4 PP-「P」
+4 ボルメテウス・武者・ドラゴン「武偉」
+4 バザガベルグ・閃光・ドラゴン
+4 BARUGA-雷座87
+4 竜牙 リュウジン・ドスファング
+3 聖竜鎧 シデンズ・ソウル
+3 バジュラズ・ソウル
+3 ヴァルキリアス・武者・ムサシ「弐天」
+1 場和了GO-YAMA-58
+1 轟く邪道 レッドゾーン
+1 音卿の精霊龍 ラフルル・ラブ / 「未来から来る、だからミラクル」

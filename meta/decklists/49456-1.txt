@@ -1,0 +1,27 @@
+# event: 49456
+# placement: 1
+# archetype: 4Cザダンバース
+# meta-archetype: ザダンバース
+# player: そよぎ
+# format: original
+# rank: 優勝
+# date: 2026-12-13
+# event-name: 妖精CS in ブックオフ町田中央通り店
+# source: https://supersolenoid.jp/blog-entry-49456.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261213yhk-04qqq-1.jpg
+# status: partial
+# transcribed: claude 2026-12-14
+# note: テーブルの写真。名前の頭しか見えない束は ? にした。右側のPP-「P」とミラクルステラは40枚の外に置かれているので含めない
+? 4
+4 我竜塔第七層 ハッスル・キャッスル
+? 6
+2 真気楼と誠偽感の決断
+3 青寂の精霊龍 カーネル
+? 3
+2 ~邪眼帝 PARTII~
+3 宇宙妖精エリンギ
+3 流星のガイアッシュ・カイザー
+? 1
+1 切札混成 光隼 蒼斬丸
+? 6
+2 七王を統べる者 魔王ザダン

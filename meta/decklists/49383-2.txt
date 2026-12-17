@@ -1,0 +1,36 @@
+# event: 49383
+# placement: 2
+# archetype: 白緑ウィリデ
+# meta-archetype: ザゼゼーン/ウィリデ
+# player: Runo
+# format: advance
+# rank: 2位
+# date: 2026-12-09
+# event-name: 【アドバンス】ハレスリーCS~イブニング~
+# source: https://supersolenoid.jp/blog-entry-49383.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261206zit-48qqq-2.jpg
+# status: partial
+# transcribed: claude 2026-12-14
+# note: 右上のPP-「P」はCSの賞品のプロモ(20th Season PROMO)がデッキの横に置かれているので、デッキに入れていない。超次元は名前の末尾が隠れたものを見えた部分まで
+4 世界のY チャクラ・デル・フィン
+4 楯教の求道者 ザゼ・ゼーン
+4 ウィリデ・ゴル・ゲルス
+4 キャディ・ビートル
+3 神羅の銀月 ザ・ラムーン
+4 魂が休む庭園 グリーン・グランドクロス
+3 ポッピ・冠・ラッキー
+3 我竜塔第七層 ハッスル・キャッスル
+3 刀志猫のプワソン
+3 烈しき切札 ドギラゴン逆
+2 天V王 エバーラスト
+2 ?
+1 ?
+超次元
+1 金河刃 ニケ
+1 時空のコスモ アンタッチャブル
+1 ガガ・アクロアイト
+1 時空の王機ミル・アーマ
+1 時空の停滞シュタイヴァル
+1 千両力士 多禍の泥粋
+1 モーニング・ABYFLHA・カイザー
+1 轟く覚醒 レッドゾーン・バスター

@@ -1,0 +1,29 @@
+# event: 49485
+# placement: 3
+# archetype: トリーヴァアルファディオス
+# meta-archetype: アルファディオス
+# player: きくまる
+# format: original
+# rank: 3位
+# date: 2026-12-13
+# event-name: 第4回 TSUTAYA城西CS
+# source: https://supersolenoid.jp/blog-entry-49485.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261213yhk-32qqq-3.jpg
+# status: partial
+# transcribed: claude 2026-12-14
+# note: PP-「P」はCSの賞品のプロモ(20th Season PROMO)がデッキの横に置かれているので、デッキに入れていない。右下の6コスト(...インビンシブル・ギャラク...)は頭の名前が読めない
+4 我竜塔第七層 ハッスル・キャッスル
+4 大集合！アカネ&アサギ&コハク
+4 支配の精霊ペルフェクト / ギャラクシー・チャージャー
+4 頂上連結 ロッド・ゾージア5th
+4 王導聖霊 アルファディオス
+3 烈しき切札 ドギラゴン逆
+3 創世竜 ゴルギーネクスト
+3 天革の騎令嬢 ミラクルステラ
+2 光開の精霊サイフォゲート
+2 滝川るる＆ラフルル ー閃光のヒロインー
+2 天彩の精霊ミルディアス
+2 流星のガイアッシュ・カイザー
+1 ?
+1 サファイア・ウィズダム
+1 時の団長 ミラダンテ槍

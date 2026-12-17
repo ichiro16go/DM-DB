@@ -1,9 +1,9 @@
 # Build report
 
-- built: 2026-11-24T15:38:20.111Z
-- printings: 24116
-- cards (unique names): 11867
-- faces: 12768
+- built: 2026-12-14T12:06:05.202Z
+- printings: 24128
+- cards (unique names): 11866
+- faces: 12767
 - sets: 400
 - parse errors: 0
 
@@ -13,15 +13,15 @@
 - detail_unavailable: 7
 - face_without_type: 3
 - filled_from_other_face: 37
-- filled_from_other_printing: 30
+- filled_from_other_printing: 31
 - inferred_type: 4
-- layout_variant: 4
+- layout_variant: 3
 - spell_with_power: 27
-- text_variant: 2769
+- text_variant: 2791
 
 ## Keyword extraction vs official ability filter
 
-Best reading per keyword, micro-averaged over 352 keywords: precision 96.6%, recall 94.0% (official pairs 14640, parsed 14244, agree 13755).
+Best reading per keyword, micro-averaged over 352 keywords: precision 96.6%, recall 94.0% (official pairs 14649, parsed 14245, agree 13763).
 
 Plain kw=K reading for every keyword: precision 95.8%, recall 93.9%.
 
@@ -31,16 +31,16 @@ mode = reading of our data: kwa (printed) / kw (+conditional) / any (+given to o
 
 | keyword | mode | official | parsed | agree | precision | recall |
 |---|---|---:|---:|---:|---:|---:|
-| W・ブレイカー | kw/exact | 2666 | 2695 | 2630 | 98% | 99% |
+| W・ブレイカー | kw/exact | 2665 | 2694 | 2629 | 98% | 99% |
 | S・トリガー | kwa/exact | 1598 | 1589 | 1585 | 100% | 99% |
-| ブロッカー | kwa/exact | 1519 | 1488 | 1483 | 100% | 98% |
-| T・ブレイカー | kwa/exact | 755 | 737 | 732 | 99% | 97% |
-| スピードアタッカー | kwa/exact | 650 | 622 | 619 | 100% | 95% |
-| パワーアタッカー | kw/exact | 648 | 228 | 202 | 89% | 31% |
+| ブロッカー | kwa/exact | 1519 | 1489 | 1484 | 100% | 98% |
+| T・ブレイカー | kwa/exact | 756 | 737 | 732 | 99% | 97% |
+| スピードアタッカー | kwa/exact | 649 | 621 | 618 | 100% | 95% |
+| パワーアタッカー | kw/family | 649 | 230 | 204 | 89% | 31% |
 | G・ストライク | kwa/exact | 287 | 289 | 287 | 99% | 100% |
 | NEO進化 | kwa/exact | 267 | 268 | 267 | 100% | 100% |
 | マッハファイター | kwa/exact | 258 | 257 | 256 | 100% | 99% |
-| 進化 | kwa/exact | 219 | 440 | 205 | 47% | 94% |
+| 進化 | kwa/exact | 227 | 440 | 212 | 48% | 93% |
 | スレイヤー | kwa/exact | 208 | 198 | 198 | 100% | 95% |
 | EXライフ | kwa/exact | 150 | 150 | 150 | 100% | 100% |
 | 革命チェンジ | kwa/exact | 142 | 143 | 142 | 99% | 100% |
@@ -49,7 +49,7 @@ mode = reading of our data: kwa (printed) / kw (+conditional) / any (+given to o
 | ジャストダイバー | kwa/exact | 115 | 115 | 115 | 100% | 100% |
 | ガードマン | kwa/exact | 112 | 113 | 111 | 98% | 99% |
 | パワード・ブレイカー | kwa/exact | 111 | 98 | 97 | 99% | 87% |
-| マナ武装 | kwa/exact | 109 | 109 | 109 | 100% | 100% |
+| マナ武装 | kwa/exact | 110 | 109 | 109 | 100% | 99% |
 | チャージャー | kwa/exact | 106 | 106 | 106 | 100% | 100% |
 | シンカライズ | kwa/exact | 103 | 103 | 103 | 100% | 100% |
 | ササゲール | kwa/exact | 100 | 101 | 100 | 99% | 100% |
@@ -117,9 +117,9 @@ mode = reading of our data: kwa (printed) / kw (+conditional) / any (+given to o
 | オシオキムーン | kwa/exact | 25 | 25 | 25 | 100% | 100% |
 | ラスト・バースト | kwa/exact | 25 | 25 | 25 | 100% | 100% |
 | B・A・D | kwa/exact | 24 | 24 | 24 | 100% | 100% |
-| G・G・G | kwa/exact | 24 | 24 | 24 | 100% | 100% |
 | アクセル | kwa/exact | 24 | 24 | 24 | 100% | 100% |
 | Dスイッチ | kwa/exact | 23 | 8 | 8 | 100% | 35% |
+| G・G・G | kwa/exact | 23 | 23 | 23 | 100% | 100% |
 | 究極進化 | kwa/exact | 23 | 22 | 22 | 100% | 96% |
 | サイレントスキル | kwa/exact | 23 | 23 | 23 | 100% | 100% |
 | Jチェンジ | kwa/exact | 22 | 22 | 22 | 100% | 100% |
@@ -232,6 +232,7 @@ mode = reading of our data: kwa (printed) / kw (+conditional) / any (+given to o
 | ドラゴン・W・ブレイカー | kwa/exact | 3 | 2 | 2 | 100% | 67% |
 | 飛行 | kwa/exact | 3 | 3 | 3 | 100% | 100% |
 | 墓地進化GV | kwa/exact | 3 | 4 | 3 | 75% | 100% |
+| 墓地進化V | kwa/exact | 3 | 3 | 3 | 100% | 100% |
 | 水ステルス | kwa/exact | 3 | 3 | 3 | 100% | 100% |
 | 無月の門・絶 | kwa/exact | 3 | 3 | 3 | 100% | 100% |
 | メガメテオバーン | kwa/exact | 3 | 3 | 3 | 100% | 100% |
@@ -239,7 +240,7 @@ mode = reading of our data: kwa (printed) / kw (+conditional) / any (+given to o
 | ループ覚醒 | kwa/exact | 3 | 3 | 3 | 100% | 100% |
 | 左G・リンクOMG | kwa/exact | 3 | 3 | 3 | 100% | 100% |
 | ∞ソウルシフト | kwa/exact | 2 | 0 | 0 | 0% | 0% |
-| ∞パワーアタッカー | kwa/exact | 2 | 1 | 1 | 100% | 50% |
+| ∞パワーアタッカー | kwa/exact | 2 | 2 | 1 | 50% | 50% |
 | B・A・D・S | kwa/exact | 2 | 2 | 2 | 100% | 100% |
 | GP覚醒リンク | kwa/exact | 2 | 4 | 2 | 50% | 100% |
 | OVERハイパー化 | kwa/exact | 2 | 2 | 2 | 100% | 100% |
@@ -263,7 +264,6 @@ mode = reading of our data: kwa (printed) / kw (+conditional) / any (+given to o
 | 破天九語 | kwa/exact | 2 | 3 | 2 | 67% | 100% |
 | 光ステルス | kwa/exact | 2 | 2 | 2 | 100% | 100% |
 | ファイアー・バード・メクレイド | kwa/exact | 2 | 2 | 2 | 100% | 100% |
-| 墓地進化V | kwa/exact | 2 | 3 | 2 | 67% | 100% |
 | マジック・フレンド・バースト | kwa/exact | 2 | 2 | 2 | 100% | 100% |
 | マスター・ブレイカー | kwa/exact | 2 | 2 | 2 | 100% | 100% |
 | マスターB・A・D | kwa/exact | 2 | 2 | 2 | 100% | 100% |

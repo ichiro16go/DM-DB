@@ -3,6 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono, type Context, type Next } from "hono";
 import { deckErrorResponse, registerDeckRoutes } from "./decks-api.js";
 import { registerSimRoutes } from "./sim-api.js";
+import { registerLabRoutes } from "./lab-api.js";
 import type { DeckStore } from "../decks/store.js";
 import type { MetaService } from "../meta/service.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -10,6 +11,7 @@ import { FIELDS } from "../search/compile.js";
 import { QueryError, SearchEngine, type Order } from "../search/engine.js";
 import { parseDeckText, validateDeck, type DeckInput, type Format } from "../deck/validate.js";
 import { createMcpServer } from "../mcp/tools.js";
+import type { SynergyGraph } from "../graph/query.js";
 import type { DbHolder } from "./db-holder.js";
 
 /**
@@ -32,8 +34,12 @@ export interface AppOptions {
   decks?: DeckStore;
   /** Meta (環境) data; /api/meta routes are only mounted when given. */
   meta?: MetaService;
+  /** Synergy graph for the graph_* MCP tools (optional). */
+  graph?: SynergyGraph;
   /** Directory of local simulation runs (`data/sim`); /api/sim routes are mounted when given. */
   simDir?: string;
+  /** Directory of deck improvement runs (`data/evolve`), listed by /api/evolve. */
+  evolveDir?: string;
 }
 
 export type AppEnv = { Variables: { user: string | null } };
@@ -164,6 +170,7 @@ export function createApp(source: DbSource, opts: AppOptions = {}): Hono<AppEnv>
 
   if (opts.decks) registerDeckRoutes(app, dbOf, opts.decks);
   if (opts.simDir) registerSimRoutes(app, opts.simDir, { dbOf, decks: opts.decks });
+  registerLabRoutes(app, { dbOf, engineOf, graph: opts.graph, evolveDir: opts.evolveDir });
 
   if (opts.meta) {
     const meta = opts.meta;
@@ -186,7 +193,7 @@ export function createApp(source: DbSource, opts: AppOptions = {}): Hono<AppEnv>
 
   // MCP over Streamable HTTP, stateless: a fresh server per request bound to the current DB.
   const mcp = async (c: Context) => {
-    const server = createMcpServer(dbOf(), { meta: opts.meta, decks: opts.decks });
+    const server = createMcpServer(dbOf(), { meta: opts.meta, decks: opts.decks, graph: opts.graph });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     try {

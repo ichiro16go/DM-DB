@@ -1,0 +1,28 @@
+# event: 49471
+# placement: 2
+# archetype: デアリアトム
+# meta-archetype: アトム革命チェンジ
+# player: シールドトリガー
+# format: original
+# rank: 3位
+# date: 2026-12-13
+# event-name: 【オリジナル構築】梅田しっぽCS
+# source: https://supersolenoid.jp/blog-entry-49471.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261213yhk-18qqq-3.jpg
+# status: partial
+# transcribed: claude 2026-12-14
+# note: 左の5段で36枚+中央の4枚(...アトム...、9コスト)で40枚。下のPP-「P」とジョギラスタ・ザ・ジョニーはCSの賞品のプロモ(20th Season PROMO)がデッキの横に置かれているので、デッキに入れていない。写真が小さく、名前の読めない束は ? にした
+4 ?
+4 ヨビニオン・フレイムバーン
+4 ?
+4 完璧団長 オーパーツ銃
+3 ?
+3 ?
+2 偽りの希望 鬼丸「終斗」
+3 ?
+3 ?
+1 ?
+1 次元の霊峰
+2 ?
+2 ティンパニ＝シンバリー
+4 神核アトム

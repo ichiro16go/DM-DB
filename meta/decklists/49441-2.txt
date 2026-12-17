@@ -1,0 +1,28 @@
+# event: 49441
+# placement: 2
+# archetype: 白緑ウィリデ
+# meta-archetype: ザゼゼーン/ウィリデ
+# player: 流鏑馬
+# format: original
+# rank: 2位
+# date: 2026-12-12
+# event-name: DM小倉CC・オリジナル
+# source: https://supersolenoid.jp/blog-entry-49441.html
+# image: https://blog-imgs-189.fc2.com/s/u/p/supersolenoid/dm-20261212kad-23qqq-2.jpg
+# status: partial
+# transcribed: claude 2026-12-14
+# note: コスト6の1枚は名前が読めない
+4 烈しき切札 ドギラゴン逆
+4 魂が休む庭園 グリーン・グランドクロス
+1 我竜塔第一層 セイント・キャッスル
+3 ウィリデ・ゴル・ゲルス
+4 世界のY チャクラ・デル・フィン
+4 楯教の求道者 ザゼ・ゼーン
+4 我竜塔第七層 ハッスル・キャッスル
+1 一音の妖精
+4 キャディ・ビートル
+3 天V王 エバーラスト
+3 神判のカルマ コットン / ジャッジ・水晶チャージャー
+3 地封院ギャイ＜まかしとき！＞
+? 1
+1 神聖龍 エモーショナル・ハードコア
