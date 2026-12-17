@@ -42,12 +42,21 @@ export type Ability =
       oppTurnOnly?: boolean;
       nonSummonOnly?: boolean;
       oncePerTurn?: boolean;
+      oncePerGame?: "finalDeclaration";
       condition?: Condition;
+      conditionRace?: string;
     }
   /** 超魂X: when underneath a creature (evolution), grants its abilities to the top creature */
   | { kind: "hyperSoulX" }
-  /** 置換メタ: opponent creature entering battle zone goes to mana/graveyard instead (キャディ・ビートル / 単騎連射 マグナム / PP-「P」) */
-  | { kind: "enterReplace"; turn: "ownTurn" | "oppTurn" | "any"; costOverMana?: boolean; to: "mana" | "graveyard" }
+  /** 置換メタ: opponent creature entering battle zone goes to mana/graveyard instead */
+  | {
+      kind: "enterReplace";
+      turn: "ownTurn" | "oppTurn" | "any";
+      costOverMana?: boolean;
+      nonSummonOnly?: boolean;
+      fromNonHandOnly?: boolean;
+      to: "mana" | "graveyard";
+    }
   /** 条件付きスピードアタッカー (鬼星の絆 フウジン天＆ライジン天) */
   | { kind: "conditionalSa"; when: "oppNoShields" }
   /** 相手はシールドゾーンにカードを置けない */
@@ -87,7 +96,29 @@ export type Ability =
   /** 離れる時、かわりに自分の他のクリーチャーを1体破壊してもよい (アーテル・ゴルギーニ) */
   | { kind: "leaveReplaceSacrifice" }
   /** バトルゾーンにある間、指定文明のカードのS・トリガーを誰も使えない (ギガボルバ) */
-  | { kind: "lockShieldTrigger"; civs: Civ[] };
+  | { kind: "lockShieldTrigger"; civs: Civ[] }
+  /** 通常進化: must evolve onto a matching creature on board */
+  | { kind: "evo"; race?: string; civs?: Civ[] }
+  /** G・ゼロ: free summon when condition on board is met */
+  | { kind: "gZero"; race: string; count: number }
+  /** 常在コスト軽減 (アシステスト・シネラリア / クロカミ等) */
+  | { kind: "costReduce"; amount: number; race?: string; cardType: "any" | "spell" | "creature" }
+  /** 革命チェンジ: on attack of matching creature, swap with this card from hand */
+  | { kind: "revChange"; race?: string; minCost?: number }
+  /** 種族アンブロックオーラ (超重竜 ゴルファンタジスタ) */
+  | { kind: "auraUnblockable"; race: string }
+  /** ターン1マナ召喚 (チアスカーレット アカネ) */
+  | { kind: "manaSummonOnce"; race: string; bonusManaFromDeck?: number }
+  /** 対象誘導: opponent must choose this creature if able (同期の妖精) */
+  | { kind: "mustBeChosen" }
+  /** メガ・ラスト・バースト: when leaving to hand/mana/graveyard, may cast spell face for free */
+  | { kind: "megaLastBurst" }
+  /** ウルトラ・セイバー: when own matching race creature leaves, may destroy this instead */
+  | { kind: "ultraSaver"; race: string }
+  /** バトル肩代わり (銀河竜 ゴルファンタジスタ) */
+  | { kind: "battleRedirect"; race: string }
+  /** 各ターン回数制限ロック (一音の妖精 / クリン・ラビィ等) */
+  | { kind: "oppLimit"; what: "spell" | "creature"; max: number; requiresEvo?: boolean };
 
 export type AbilityKind = Ability["kind"];
 
@@ -149,6 +180,14 @@ export const ABILITY_TABLE: Rule[] = [
   {
     re: /^自分のターンに相手のクリーチャーが出る時、かわりにそのクリーチャーを墓地に置く。$/,
     make: () => ({ kind: "enterReplace", turn: "ownTurn", to: "graveyard" }),
+  },
+  {
+    re: /^相手のクリーチャーが召喚以外の方法で出る時、かわりにマナゾーンに置く。$/,
+    make: () => ({ kind: "enterReplace", turn: "any", nonSummonOnly: true, to: "mana" }),
+  },
+  {
+    re: /^相手が自身の手札以外からカードを出す時、かわりにマナゾーンに置く。$/,
+    make: () => ({ kind: "enterReplace", turn: "any", fromNonHandOnly: true, to: "mana" }),
   },
   {
     re: /^相手のシールドがなければ、このクリーチャーに「スピードアタッカー」を与える。$/,
@@ -224,6 +263,58 @@ export const ABILITY_TABLE: Rule[] = [
   {
     re: /^このクリーチャーがバトルゾーンにある間、誰も(.+?)のカードの「S・トリガー」を使えない。$/,
     make: (m) => ({ kind: "lockShieldTrigger", civs: parseCivList(m[1]!) }),
+  },
+  {
+    re: /^進化\s*[:：]\s*(.+?)・クリーチャー1体の上に置く。$/,
+    make: (m) => ({ kind: "evo", race: m[1]!.trim() }),
+  },
+  {
+    re: /^G・ゼロ\s*[:：]\s*自分の(.+?)が(\d+)つ以上あれば、このクリーチャーをコストを支払わずに召喚してもよい。$/,
+    make: (m) => ({ kind: "gZero", race: m[1]!.trim(), count: Number(m[2]) }),
+  },
+  {
+    re: /^自分の(.+?)・カードを実行するコストを(\d+)少なくする。(?:ただしコストは0以下にならない。)?$/,
+    make: (m) => ({ kind: "costReduce", amount: Number(m[2]), race: m[1]!.trim(), cardType: "any" }),
+  },
+  {
+    re: /^自分の呪文を唱えるコストを(\d+)少なくする。(?:ただしコストは0以下にならない。)?$/,
+    make: (m) => ({ kind: "costReduce", amount: Number(m[1]), cardType: "spell" }),
+  },
+  {
+    re: /^革命チェンジ\s*[:：]\s*(?:コスト(\d+)以上の)?(.+)$/,
+    make: (m) => ({ kind: "revChange", ...(m[1] ? { minCost: Number(m[1]) } : {}), race: m[2]!.trim() }),
+  },
+  {
+    re: /^自分の(.+?)はブロックされない。$/,
+    make: (m) => ({ kind: "auraUnblockable", race: m[1]!.trim() }),
+  },
+  {
+    re: /^自分のターン中、(.+?)・クリーチャーを1体、自分のマナゾーンから召喚してもよい。そうしたら、自分の山札の上から(\d+)枚をマナゾーンに置く。$/,
+    make: (m) => ({ kind: "manaSummonOnce", race: m[1]!.trim(), bonusManaFromDeck: Number(m[2]) }),
+  },
+  {
+    re: /^相手がクリーチャーを選ぶなら、可能ならこのクリーチャーを選ぶ。$/,
+    make: () => ({ kind: "mustBeChosen" }),
+  },
+  {
+    re: /^ウルトラ・セイバー\s*[:：]\s*(.+)$/,
+    make: (m) => ({ kind: "ultraSaver", race: m[1]!.trim() }),
+  },
+  {
+    re: /^自分の他の(.+?)が相手のクリーチャーとバトルする時、かわりにこのクリーチャーがバトルしてもよい。$/,
+    make: (m) => ({ kind: "battleRedirect", race: m[1]!.trim() }),
+  },
+  {
+    re: /^相手は各ターン(\d+)回しか呪文を唱えられない。$/,
+    make: (m) => ({ kind: "oppLimit", what: "spell", max: Number(m[1]) }),
+  },
+  {
+    re: /^これが進化クリーチャーなら、相手は各ターン(\d+)体しかクリーチャーを出せない。$/,
+    make: (m) => ({ kind: "oppLimit", what: "creature", max: Number(m[1]), requiresEvo: true }),
+  },
+  {
+    re: /^各ターン、相手はクリーチャーを(\d+)体までしか出せない。$/,
+    make: (m) => ({ kind: "oppLimit", what: "creature", max: Number(m[1]) }),
   },
 ];
 
@@ -392,6 +483,28 @@ export function abilityLabel(a: Ability): string {
       return "離れる時身代わり";
     case "lockShieldTrigger":
       return `${a.civs.join("/")}ST封じ`;
+    case "evo":
+      return `進化(${a.race ?? a.civs?.join("/") ?? ""})`;
+    case "gZero":
+      return `G・ゼロ(${a.race}${a.count})`;
+    case "costReduce":
+      return `${a.race ?? (a.cardType === "spell" ? "呪文" : "")}軽減-${a.amount}`;
+    case "revChange":
+      return `革命チェンジ(${a.minCost ? `${a.minCost}+` : ""}${a.race ?? ""})`;
+    case "auraUnblockable":
+      return `${a.race}アンブロック`;
+    case "manaSummonOnce":
+      return `マナ召喚(${a.race})`;
+    case "mustBeChosen":
+      return "対象誘導";
+    case "megaLastBurst":
+      return "メガ・ラスト・バースト";
+    case "ultraSaver":
+      return `ウルトラ・セイバー(${a.race})`;
+    case "battleRedirect":
+      return `バトル肩代わり(${a.race})`;
+    case "oppLimit":
+      return `${a.requiresEvo ? "進化時" : ""}相手${a.what === "spell" ? "呪文" : "召喚"}${a.max}回制限`;
   }
 }
 

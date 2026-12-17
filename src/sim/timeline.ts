@@ -3,24 +3,27 @@
  * Pure TypeScript (no Node APIs) so the browser UI can replay any record directly.
  */
 import type { Ability } from "./abilities.js";
-import { effectiveCreaturePayment, legalActions, sameAction, type Action } from "./actions.js";
+import { effectiveCastlePayment, effectiveCreaturePayment, effectiveSpellPayment, legalActions, sameAction, type Action } from "./actions.js";
 import { spellFaceOf, type SimCard } from "./cards.js";
 import { Game, type Event } from "./engine.js";
-import { createEventFormatter } from "./log.js";
+import { createEventFormatter, modeTextOf } from "./log.js";
 import type { GameRecord } from "./runner.js";
-import { cardOf, cloneState, type GameState, type Phase, type PlayerId } from "./state.js";
+import { activeCard, cardOf, cloneState, type GameState, type Phase, type PlayerId } from "./state.js";
 
 export const PHASE_LABEL: Record<Phase, string> = {
   charge: "マナチャージ",
   main: "メイン",
   attack: "攻撃",
+  revChange: "革命チェンジ",
   ddd: "D・D・D選択",
   counter: "鬼エンド宣言",
   block: "ブロック選択",
+  battleRedirect: "バトル肩代わり",
   breakShield: "ブレイク選択",
   save: "シールド・セイバー",
   sBack: "S・バック選択",
   leaveSave: "身代わり破壊選択",
+  evoBase: "進化元選択",
   trigger: "S・トリガー",
   effect: "効果解決",
   over: "決着",
@@ -86,10 +89,24 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
         ? `進化召喚 ${nameOf(s, a.iid)}（${nameOf(s, a.on)}の上・${costText}）`
         : `召喚 ${nameOf(s, a.iid)}（${costText}）`;
     }
+    case "summonFromMana": {
+      const c = cardOf(s, a.iid);
+      const effCost = effectiveCreaturePayment(s, s.active, c).cost;
+      const costText = effCost !== c.cost ? `コスト${effCost}←${c.cost}` : `コスト${c.cost}`;
+      return a.on !== undefined
+        ? `マナ進化召喚 ${nameOf(s, a.iid)}（${nameOf(s, a.on)}の上・${costText}）`
+        : `マナ召喚 ${nameOf(s, a.iid)}（${costText}）`;
+    }
     case "cast": {
       const c = cardOf(s, a.iid);
       const sf = spellFaceOf(c);
-      return `呪文 《${sf ? sf.name : c.name}》（コスト${sf ? sf.cost : c.cost}）`;
+      const effCost = sf ? effectiveSpellPayment(s, s.active, sf).cost : c.cost;
+      return `呪文 《${sf ? sf.name : c.name}》（コスト${effCost}）`;
+    }
+    case "playCastle": {
+      const c = cardOf(s, a.iid);
+      const effCost = effectiveCastlePayment(s, s.active, c).cost;
+      return `G城 ${nameOf(s, a.iid)}（コスト${effCost}）`;
     }
     case "endMain":
       return "メインフェイズ終了";
@@ -97,6 +114,10 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
       return `攻撃 ${nameOf(s, a.attacker)} → ${a.target === "player" ? "プレイヤー" : nameOf(s, a.target)}`;
     case "endAttack":
       return "攻撃終了（ターンエンド）";
+    case "revChange":
+      return `革命チェンジ ${nameOf(s, a.iid)}`;
+    case "noRevChange":
+      return "革命チェンジしない";
     case "useDdd":
       return a.on !== undefined
         ? `D・D・D 進化 ${nameOf(s, a.iid)}（${nameOf(s, a.on)}の上）`
@@ -111,6 +132,10 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
       return `ブロック ${nameOf(s, a.blocker)}`;
     case "noBlock":
       return "ブロックしない";
+    case "redirectBattle":
+      return `バトル肩代わり ${nameOf(s, a.iid)}`;
+    case "noRedirectBattle":
+      return "バトルを肩代わりしない";
     case "breakShield":
       return `シールド #${a.index + 1} をブレイク`;
     case "save":
@@ -125,6 +150,15 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
       return `身代わり破壊 ${nameOf(s, a.sacrifice)}`;
     case "noLeaveSave":
       return "身代わりを使わない";
+    case "pickEvoBase": {
+      const pe = s.pendingEvos[0];
+      const evoName = pe ? nameOf(s, pe.iid) : "進化クリーチャー";
+      return `進化元を選択 ${nameOf(s, a.on)}（${evoName} を重ねる）`;
+    }
+    case "noEvoBase": {
+      const pe = s.pendingEvos[0];
+      return pe ? `進化せずに出す ${nameOf(s, pe.iid)}` : "進化せずに出す";
+    }
     case "useTrigger": {
       const c = cardOf(s, a.iid);
       if (a.as === "spell" && c.spellFace) return `S・トリガー（呪文） 《${c.spellFace.name}》`;
@@ -141,15 +175,18 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
       return "はい（使う）";
     case "no":
       return "いいえ（使わない）";
-    case "mode":
-      return `モード ${a.index + 1} を選択`;
+    case "mode": {
+      const srcCard = s.exec ? cardOf(s, s.exec.ability.source) : null;
+      const text = srcCard ? modeTextOf(srcCard, a.index) : `モード ${a.index + 1}`;
+      return `モード ${a.index + 1}：${text}`;
+    }
     case "pick": {
       if (opts?.hideHiddenFor !== undefined && s.prompt?.type === "pick" && !s.prompt.reveal) {
         const viewer = opts.hideHiddenFor;
         const owner = s.instances[a.iid]!.owner;
         const pl = s.players[owner];
         const sIdx = pl.shields.indexOf(a.iid);
-        if (sIdx >= 0) {
+        if (sIdx >= 0 && !pl.faceUpShields.includes(a.iid)) {
           const isEx = pl.battle.some((c) => c.exShield === a.iid);
           return `${owner === viewer ? "自分の" : "相手の"}シールド #${sIdx + 1}${isEx ? "（EXライフ）" : ""} を選択`;
         }
@@ -163,21 +200,183 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
   }
 }
 
+function describeOptionalStep(s: GameState, what: string): string {
+  const f = s.exec;
+  if (what === "finalDeclaration") return "終極宣言を使いますか？（ゲーム中1度のみ）";
+  if (what === "ability") return "この能力を使いますか？";
+  if (what === "draw") return "カードを引きますか？";
+  if (what === "drawEqualHand") return `手札と同じ枚数（${f ? s.players[f.ability.controller].hand.length : "?"}枚）のカードを引きますか？`;
+  if (what === "manaEqualMana") return `マナと同じ枚数（${f ? s.players[f.ability.controller].mana.length : "?"}枚）山札の上からマナに置きますか？`;
+  if (what === "manaFromDeck") return "山札の上からマナゾーンに置きますか？";
+  if (what === "mill") return "山札の上から墓地に置きますか？";
+  if (what === "untap") return "このクリーチャーをアンタップしますか？";
+  if (what === "toBattle") return "墓地からタップしてバトルゾーンに出しますか？";
+  if (what === "select" && f?.steps) {
+    const cur = f.steps[f.pc];
+    const next = f.steps[f.pc + 1];
+    if (cur?.op === "select") {
+      if (cur.from.zone === "shield" && next?.op === "toHand") return "自分のシールドを1つ手札に加えますか？";
+      if (cur.from.zone === "hand" && !next) return "自分の手札を1枚表向きにしますか？";
+      if (cur.from.zone === "hand" && next?.op === "select") return "自分の手札を1枚表向きにしますか？（同コスト相手バウンス用）";
+      if (cur.from.zone === "battle" && cur.from.owner === "self" && next?.op === "toMana") {
+        return `自分の${cur.from.filter?.race ? `${cur.from.filter.race}` : "クリーチャー"}を1体マナゾーンに置きますか？`;
+      }
+    }
+  }
+  return `この効果（${what}）を使いますか？`;
+}
+
+function describePickPrompt(s: GameState, pr: Extract<NonNullable<GameState["prompt"]>, { type: "pick" }>): string {
+  const range = pr.min === pr.max ? `${pr.max}枚` : `${pr.min}〜${pr.max}枚`;
+  const prog = `（${pr.picked.length}選択済 / ${range}）`;
+  if (pr.lookTop) {
+    if (pr.lookTop.to === "mekraid") return `メクレイド：コストを支払わずに実行するカードを選択${prog}`;
+    if (pr.lookTop.to === "battle") return `山札の上から見たカードからバトルゾーンに出すクリーチャーを選択${prog}`;
+    const restLabel = pr.lookTop.rest === "mana" ? "残りはマナへ" : pr.lookTop.rest === "graveyard" ? "残りは墓地へ" : "残りは山札の下へ";
+    return `山札の上から見たカードから手札に加えるカードを選択（${restLabel}）${prog}`;
+  }
+  const f = s.exec;
+  const cur = f?.steps?.[f.pc];
+  const next = f?.steps?.[f.pc + 1];
+  if (cur?.op === "select") {
+    const ownerLabel = cur.from.owner === "self" ? "自分の" : cur.from.owner === "opponent" ? "相手の" : "";
+    const zoneLabel = {
+      battle: "バトルゾーン",
+      hand: "手札",
+      mana: "マナゾーン",
+      graveyard: "墓地",
+      shield: "シールド",
+      deck: "山札",
+    }[cur.from.zone];
+    if (pr.as.startsWith("__discard")) return `${ownerLabel}手札から捨てるカードを選択${prog}`;
+    if (next?.op === "destroy") return `破壊する${ownerLabel}クリーチャーを選択${prog}`;
+    if (next?.op === "toHand") return `${ownerLabel}${zoneLabel}から手札に戻す／加えるカードを選択${prog}`;
+    if (next?.op === "toBattle") return `${ownerLabel}${zoneLabel}からバトルゾーンに出すクリーチャーを選択${prog}`;
+    if (next?.op === "toMana") return `${ownerLabel}${zoneLabel}からマナゾーンに置くカードを選択${prog}`;
+    if (next?.op === "toGraveyard") return `${ownerLabel}${zoneLabel}から墓地に置くカードを選択${prog}`;
+    if (next?.op === "toShield") return `${ownerLabel}${zoneLabel}からシールド化するカードを選択${prog}`;
+    if (next?.op === "toDeckBottom") return `${ownerLabel}${zoneLabel}から山札の下に置くカードを選択${prog}`;
+    if (next?.op === "tap") return `タップする${ownerLabel}クリーチャーを選択${prog}`;
+    if (next?.op === "power") return `パワーを${next.plus >= 0 ? `+${next.plus}` : next.plus}する${ownerLabel}クリーチャーを選択${prog}`;
+    if (next?.op === "battle") return `バトルさせる${ownerLabel}クリーチャーを選択${prog}`;
+    if (next?.op === "cannotAttack") return `攻撃不可にする${ownerLabel}クリーチャーを選択${prog}`;
+    if (cur.from.zone === "hand" && cur.from.owner === "self") return `表向きにする自分の手札を選択${prog}`;
+    return `${ownerLabel}${zoneLabel}から対象を選択${prog}`;
+  }
+  return `対象を選択${prog}`;
+}
+
+export interface ResolutionContext {
+  title: string;
+  detail: string;
+  cardText?: string[];
+  queueCount?: number;
+}
+
+/** Human-readable banner describing which card/ability/interrupt is currently being resolved. */
+export function describeCurrentResolution(s: GameState): ResolutionContext | null {
+  switch (s.phase) {
+    case "effect": {
+      const pr = s.prompt;
+      if (!pr) return null;
+      if (pr.type === "order") {
+        return {
+          title: `待機中の能力が ${pr.options.length} 件あります`,
+          detail: "先に解決する能力を選んでください",
+          queueCount: pr.options.length,
+        };
+      }
+      const f = s.exec;
+      if (!f) return null;
+      const srcCard = activeCard(s, f.ability.source);
+      const sf = f.ability.spell ? spellFaceOf(srcCard) : null;
+      const srcName = sf ? sf.name : srcCard.name;
+      const cardText = sf ? sf.text : srcCard.text;
+      const title = `解決中: 《${srcName}》 の${f.ability.spell ? "呪文効果" : "能力"}`;
+      const detail =
+        pr.type === "optional"
+          ? describeOptionalStep(s, pr.what)
+          : pr.type === "mode"
+            ? `実行するモードを選んでください（残り ${pr.left} 回${pr.repeat ? "・重複可" : ""}）`
+            : describePickPrompt(s, pr);
+      return { title, detail, cardText, queueCount: s.queue.length };
+    }
+    case "revChange": {
+      const atk = s.pendingAttack ? nameOf(s, s.pendingAttack.attacker) : "クリーチャー";
+      return { title: `${atk} の攻撃時：革命チェンジ`, detail: "手札の革命チェンジ持ちと入れ替えるか選んでください" };
+    }
+    case "ddd": {
+      const atk = s.pendingAttack ? nameOf(s, s.pendingAttack.attacker) : "クリーチャー";
+      return { title: `${atk} の攻撃時：D・D・D`, detail: "手札からD・D・Dを使うか選んでください" };
+    }
+    case "counter": {
+      const atk = s.pendingAttack ? nameOf(s, s.pendingAttack.attacker) : "クリーチャー";
+      return { title: `${atk} の攻撃時：鬼エンド宣言`, detail: "手札からノーコストで唱える呪文を選んでください" };
+    }
+    case "evoBase": {
+      const pe = s.pendingEvos[0];
+      if (!pe) return null;
+      return {
+        title: `進化元選択：${nameOf(s, pe.iid)}`,
+        detail: "どのクリーチャーの上に重ねて出すか選んでください",
+        cardText: cardOf(s, pe.iid).text,
+      };
+    }
+    case "leaveSave": {
+      const ls = s.pendingLeaveSaves[0];
+      if (!ls) return null;
+      return {
+        title: `身代わり破壊選択：${nameOf(s, ls.iid)} が離れます`,
+        detail: "かわりに破壊する自分のクリーチャーを選ぶか、そのまま離れさせてください",
+      };
+    }
+    case "sBack": {
+      const sb = s.pendingSBacks[0];
+      if (!sb) return null;
+      return {
+        title: `S・バック選択：${nameOf(s, sb.shield)}`,
+        detail: "このシールドカードを捨てて、手札からS・バックを実行するか選んでください",
+      };
+    }
+    case "battleRedirect": {
+      const pb = s.pendingBattle;
+      if (!pb) return null;
+      const own = s.instances[pb.defender]!.owner === pb.redirectOwner ? pb.defender : pb.attacker;
+      return {
+        title: `バトル肩代わり：${nameOf(s, own)} のバトル`,
+        detail: "かわりにバトルするクリーチャーを選ぶか選んでください",
+      };
+    }
+    case "trigger":
+      return {
+        title: `S・トリガー / G・ストライク（待機 ${s.pendingTriggers.length} 件）`,
+        detail: "ブレイクされたシールドから使うカードを選んでください",
+      };
+    case "block": {
+      const pa = s.pendingAttack;
+      return {
+        title: `ブロック選択：${pa ? nameOf(s, pa.attacker) : "相手"} の攻撃`,
+        detail: "ブロックするクリーチャーを選ぶか、ブロックしないを選んでください",
+      };
+    }
+    case "save":
+      return {
+        title: "シールド・セイバー選択",
+        detail: "シールドのかわりに破壊するクリーチャーを選ぶか選んでください",
+      };
+    default:
+      return null;
+  }
+}
+
 /** Human-readable description of what `state.prompt` is currently asking. */
 export function formatPrompt(s: GameState): string | null {
   const pr = s.prompt;
   if (!pr) return null;
   const who = pr.player === 0 ? "A" : "B";
-  switch (pr.type) {
-    case "order":
-      return `${who}: 解決する能力の順番を選択（待機 ${pr.options.length} 件）`;
-    case "optional":
-      return `${who}: 「${pr.what}」を使うか選択`;
-    case "mode":
-      return `${who}: モードを選択（残り ${pr.left} / 全 ${pr.options}）`;
-    case "pick":
-      return `${who}: 対象を選択（${pr.picked.length} 選択済 / ${pr.min}〜${pr.max} 枚、候補 ${pr.candidates.length}）`;
-  }
+  const ctx = describeCurrentResolution(s);
+  if (ctx) return `${who}: ${ctx.title} — ${ctx.detail}`;
+  return null;
 }
 
 /** Short badge labels for a card chip on the board. */
@@ -272,6 +471,28 @@ function shortTag(a: Ability): string | null {
       return "身代わり";
     case "lockShieldTrigger":
       return `${a.civs.join("/")}ST封`;
+    case "evo":
+      return `進化`;
+    case "gZero":
+      return `G・ゼロ`;
+    case "costReduce":
+      return `軽減-${a.amount}`;
+    case "revChange":
+      return `革命チェンジ`;
+    case "auraUnblockable":
+      return `${a.race}アンブロック`;
+    case "manaSummonOnce":
+      return `マナ召喚`;
+    case "mustBeChosen":
+      return `対象誘導`;
+    case "megaLastBurst":
+      return `MLB`;
+    case "ultraSaver":
+      return `Uセイバー`;
+    case "battleRedirect":
+      return `バトル肩代`;
+    case "oppLimit":
+      return `${a.what === "spell" ? "呪文" : "召喚"}${a.max}回制`;
     case "spell":
       return null;
   }
@@ -279,10 +500,10 @@ function shortTag(a: Ability): string | null {
 
 function actionMatches(legal: Action, chosen: Action): boolean {
   if (sameAction(legal, chosen)) return true;
-  if (legal.type === chosen.type && (legal.type === "summon" || legal.type === "useDdd")) {
+  if (legal.type === chosen.type && (legal.type === "summon" || legal.type === "useDdd" || legal.type === "summonFromMana")) {
     return "iid" in chosen && legal.iid === chosen.iid && legal.on === (chosen as typeof legal).on;
   }
-  if (legal.type === chosen.type && (legal.type === "cast" || legal.type === "charge")) {
+  if (legal.type === chosen.type && (legal.type === "cast" || legal.type === "charge" || legal.type === "playCastle")) {
     return "iid" in chosen && legal.iid === chosen.iid;
   }
   return false;
@@ -344,12 +565,17 @@ const MAJOR_ACTIONS = new Set<Action["type"]>([
   "charge",
   "skipCharge",
   "summon",
+  "summonFromMana",
   "cast",
+  "playCastle",
   "attack",
+  "revChange",
   "useDdd",
   "useCounter",
   "useSBack",
   "leaveSave",
+  "pickEvoBase",
+  "redirectBattle",
   "block",
   "save",
   "useTrigger",

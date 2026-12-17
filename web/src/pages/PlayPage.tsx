@@ -3,17 +3,18 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { CardModal } from "../components/Card";
 import { SimBoard } from "../components/SimBoard";
-import { legalActions, type Action } from "../../../src/sim/actions";
+import { isEvolutionCreature, legalActions, type Action } from "../../../src/sim/actions";
 import type { ActionScore, Agent } from "../../../src/sim/agents/agent";
 import { greedyAgent } from "../../../src/sim/agents/greedy";
 import { analyzePosition, ismctsAgent, type AnalyzedMove } from "../../../src/sim/agents/ismcts";
 import { DEFAULT_CONFIG } from "../../../src/sim/config";
 import { determinizeState, Game } from "../../../src/sim/engine";
 import { createEventFormatter, END_REASON_LABEL } from "../../../src/sim/log";
+import { resolveDeckPlan, type DeckPlan } from "../../../src/sim/plan";
 import { Rng } from "../../../src/sim/rng";
 import type { GameRecord } from "../../../src/sim/runner";
-import { cloneState, type PlayerId } from "../../../src/sim/state";
-import { formatAction, PHASE_LABEL, type ReplayStep } from "../../../src/sim/timeline";
+import { activeCard, cloneState, type GameState, type PlayerId } from "../../../src/sim/state";
+import { describeCurrentResolution, formatAction, PHASE_LABEL, type ReplayStep } from "../../../src/sim/timeline";
 import { observe } from "../../../src/sim/view";
 import type { SimDeckOption, SimDeckSkipped } from "../../../src/server/sim-api";
 
@@ -26,22 +27,56 @@ const AI_PRESETS: { value: AiPreset; label: string }[] = [
   { value: "ismcts:800", label: "探索・本気 (ismcts:800)" },
 ];
 
-function makeAi(preset: AiPreset): Agent {
-  if (preset === "greedy") return greedyAgent();
+function makeAi(preset: AiPreset, plan?: DeckPlan): Agent {
+  if (preset === "greedy") return greedyAgent(plan ? { plan } : {});
   const budget = Number(preset.split(":")[1] ?? 120);
-  return ismctsAgent({ budget });
+  return ismctsAgent({ budget, plan });
+}
+
+function activeLocksFor(s: GameState, p: PlayerId): string[] {
+  const out: string[] = [];
+  if (s.playerLocks.some((l) => l.player === p && l.kind === "cannotCastSpells")) {
+    out.push("呪文を唱えられません（呪文ロック効果中）");
+  }
+  const opp = s.players[p === 0 ? 1 : 0];
+  for (const c of opp.battle) {
+    const card = activeCard(s, c.iid);
+    for (const a of card.abilities) {
+      if (a.kind === "lockOppSpells") {
+        const msg =
+          a.maxCost !== undefined
+            ? `コスト${a.maxCost}以下の呪文を唱えられません（《${card.name}》）`
+            : `呪文を唱えられません（《${card.name}》）`;
+        if (!out.includes(msg)) out.push(msg);
+      }
+      if (a.kind === "oppLimit" && (!a.requiresEvo || isEvolutionCreature(c))) {
+        const used = a.what === "spell" ? s.spellsCastThisTurn[p] : s.creaturesEnteredThisTurn[p];
+        if (used >= a.max) {
+          const msg =
+            a.what === "spell"
+              ? `このターンこれ以上呪文を唱えられません（《${card.name}》）`
+              : `このターンこれ以上クリーチャーを出せません（《${card.name}》）`;
+          if (!out.includes(msg)) out.push(msg);
+        }
+      }
+    }
+  }
+  return out;
 }
 
 const PASS_TYPES = new Set<Action["type"]>([
   "skipCharge",
   "endMain",
   "endAttack",
+  "noRevChange",
   "doneDdd",
   "doneCounter",
   "noBlock",
+  "noRedirectBattle",
   "noSave",
   "noSBack",
   "noLeaveSave",
+  "noEvoBase",
   "doneTriggers",
   "donePicking",
   "no",
@@ -54,6 +89,7 @@ export function PlayPage() {
   const [myDeckId, setMyDeckId] = useState("");
   const [aiDeckId, setAiDeckId] = useState("");
   const [aiPreset, setAiPreset] = useState<AiPreset>("ismcts:400");
+  const [useDeckPlan, setUseDeckPlan] = useState(true);
   const [firstPref, setFirstPref] = useState<"random" | "0" | "1">("random");
   const [loadingDecks, setLoadingDecks] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -156,9 +192,11 @@ export function PlayPage() {
     };
     for (const e of newEvents) {
       if (e.t === "draw" || e.t === "charge") diff.added.push(e.iid);
-      else if (e.t === "summon" || e.t === "cast") {
+      else if (e.t === "summon" || e.t === "cast" || e.t === "playCastle") {
         diff.added.push(e.iid);
         diff.paidMana.push(...e.mana);
+      } else if (e.t === "revChange") {
+        diff.added.push(e.to);
       } else if (e.t === "attack") {
         diff.attacker = e.attacker;
         diff.target = e.target;
@@ -194,8 +232,9 @@ export function PlayPage() {
     const seed = Math.floor(Math.random() * 1_000_000) + 1;
     const first: PlayerId | undefined = firstPref === "random" ? undefined : (Number(firstPref) as PlayerId);
     const g = new Game({ decks: [myD.cards, aiD.cards], seed, first });
+    const aiPlan = useDeckPlan ? resolveDeckPlan(aiD.archetype ?? aiD.name, aiD.cards.map((c) => c.name)) : undefined;
     gameRef.current = g;
-    aiAgentRef.current = makeAi(aiPreset);
+    aiAgentRef.current = makeAi(aiPreset, aiPlan);
     aiRngRef.current = new Rng(seed).fork(2);
     formatterRef.current = createEventFormatter();
     seenEventsRef.current = 0;
@@ -255,7 +294,10 @@ export function PlayPage() {
     setHinting(true);
     window.setTimeout(() => {
       try {
-        setHint(analyzePosition(g.state, { budget: 300, seed: seedRef.current + actionsLogRef.current.length }));
+        const myD = decksPairRef.current?.[0];
+        const myPlan =
+          useDeckPlan && myD ? resolveDeckPlan(myD.archetype ?? myD.name, myD.cards.map((c) => c.name)) : undefined;
+        setHint(analyzePosition(g.state, { budget: 300, seed: seedRef.current + actionsLogRef.current.length, plan: myPlan }));
       } finally {
         setHinting(false);
       }
@@ -314,6 +356,13 @@ export function PlayPage() {
                   {p.label}
                 </option>
               ))}
+            </select>
+          </label>
+          <label className="sim-field">
+            <span className="muted small">大局観プラン</span>
+            <select value={useDeckPlan ? "on" : "off"} onChange={(e) => setUseDeckPlan(e.target.value === "on")}>
+              <option value="on">あり（対応デッキ自動適用）</option>
+              <option value="off">なし（汎用探索のみ）</option>
             </select>
           </label>
           <label className="sim-field">
@@ -458,6 +507,33 @@ export function PlayPage() {
                       {hinting ? "計算中…" : "AIヒントを見る"}
                     </button>
                   </div>
+                  {(() => {
+                    const res = describeCurrentResolution(step.state);
+                    if (!res) return null;
+                    return (
+                      <div className="play-resolve-banner">
+                        <div className="play-resolve-title">
+                          <strong>{res.title}</strong>
+                          {res.queueCount ? <span className="muted small">（他に待機中の能力 {res.queueCount} 件）</span> : null}
+                        </div>
+                        <div className="play-resolve-detail">{res.detail}</div>
+                        {res.cardText && res.cardText.length > 0 && (
+                          <div className="play-resolve-text">
+                            {res.cardText.map((line, i) => (
+                              <div key={i}>{line}</div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                  {activeLocksFor(step.state, 0).length > 0 && (
+                    <div className="small error" style={{ marginBottom: 4 }}>
+                      {activeLocksFor(step.state, 0).map((msg, i) => (
+                        <div key={i}>制限中: {msg}</div>
+                      ))}
+                    </div>
+                  )}
                   <div className="play-action-buttons">
                     {humanLegal.map((item, idx) => (
                       <button

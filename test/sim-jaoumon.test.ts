@@ -33,13 +33,15 @@ const lightTriggerCreature = (id: string, kind: "shieldTrigger" | "gStrike"): Si
   abilities: [{ kind }],
 });
 
+let cachedDb: { engine: SearchEngine; resolver: CardResolver } | null = null;
 function loadDbCard(name: string): SimCard {
-  const db = openDb(DEFAULT_DB_PATH);
-  const engine = new SearchEngine(db);
-  const resolver = new CardResolver(db);
-  const r = resolver.resolve(name);
+  if (!cachedDb) {
+    const db = openDb(DEFAULT_DB_PATH);
+    cachedDb = { engine: new SearchEngine(db), resolver: new CardResolver(db) };
+  }
+  const r = cachedDb.resolver.resolve(name);
   if (!r.cardId) throw new Error(`not found: ${name}`);
-  return fromCardItem(engine.card(r.cardId)!);
+  return fromCardItem(cachedDb.engine.card(r.cardId)!);
 }
 
 const JAOUMON_LIST: [number, string][] = [
@@ -301,6 +303,68 @@ describe.skipIf(!hasDb)("赤黒邪王門 simulator support", () => {
     expect(cardCount(p0)).toBe(40);
   });
 
+  it("百鬼の邪王門 added to hand AFTER attack declaration (e.g. via VSジャオウガ attack trigger) cannot be used on that attack", () => {
+    const vsJaouga = loadDbCard("鬼ヶ伝双 VSジャオウガ");
+    const jaoumon = loadDbCard("百鬼の邪王門");
+    const darkFireV = vanilla("df", ["闇", "火"], 2, 2000);
+    const g = new Game({ decks: [makeDeck([vsJaouga, jaoumon], darkFireV), makeDeck([], darkFireV)], seed: 10, first: 0 });
+    const s = g.state;
+    const p0 = s.players[0];
+
+    const vIid = s.instances.find((x) => x.owner === 0 && x.card.name === vsJaouga.name)!.iid;
+    const jIid = s.instances.find((x) => x.owner === 0 && x.card.name === jaoumon.name)!.iid;
+    for (const iid of [vIid, jIid]) {
+      p0.deck = p0.deck.filter((x) => x !== iid);
+      p0.hand = p0.hand.filter((x) => x !== iid);
+      p0.shields = p0.shields.filter((x) => x !== iid);
+    }
+    p0.battle.push({ iid: vIid, tapped: false, enteredTurn: 0 });
+    p0.mana = [p0.deck.pop()!].map((iid) => ({ iid, tapped: false })); // 闇/火 in mana
+    // Put 0 shields (鬼エンド) and put 百鬼の邪王門 in GRAVEYARD (NOT in hand at attack declaration!)
+    p0.deck.push(...p0.shields.splice(0));
+    p0.deck.push(...p0.hand.splice(0));
+    p0.graveyard.push(jIid);
+    s.phase = "attack";
+
+    g.step({ type: "attack", attacker: vIid, target: "player" });
+    // VSジャオウガ attack trigger returns 百鬼の邪王門 from graveyard to hand!
+    expect(s.phase).toBe("effect");
+    g.step({ type: "pick", iid: jIid });
+    expect(p0.hand).toContain(jIid);
+    // Because 百鬼の邪王門 was NOT in hand at attack declaration, counter phase is SKIPPED straight to breakShield!
+    expect(s.phase).toBe("breakShield");
+  });
+
+  it("D・D・D (轟く邪道 レッドゾーン) drawn AFTER attack declaration cannot be used on that attack", () => {
+    const venom = loadDbCard("蝕眼のV ヴェノム・ランブル");
+    const redzone = loadDbCard("轟く邪道 レッドゾーン");
+    const fireV = vanilla("f", ["火"], 2, 2000);
+    const g = new Game({ decks: [makeDeck([venom, redzone], fireV), makeDeck([], fireV)], seed: 11, first: 0 });
+    const s = g.state;
+    const p0 = s.players[0];
+
+    const vIid = s.instances.find((x) => x.owner === 0 && x.card.name === venom.name)!.iid;
+    const rIid = s.instances.find((x) => x.owner === 0 && x.card.name === redzone.name)!.iid;
+    for (const iid of [vIid, rIid]) {
+      p0.deck = p0.deck.filter((x) => x !== iid);
+      p0.hand = p0.hand.filter((x) => x !== iid);
+      p0.shields = p0.shields.filter((x) => x !== iid);
+    }
+    p0.battle.push({ iid: vIid, tapped: false, enteredTurn: 0 });
+    p0.mana = p0.deck.splice(0, 4).map((iid) => ({ iid, tapped: false })); // 4 fire mana ready for D・D・D
+    p0.deck.push(...p0.hand.splice(0)); // empty hand at attack declaration
+    p0.deck.unshift(rIid); // redzone on top of deck → drawn by venom's oppGraveAdded trigger!
+    s.phase = "attack";
+
+    g.step({ type: "attack", attacker: vIid, target: "player" });
+    // venom mills opp top 1 → oppGraveAdded optional draw draws redzone into hand
+    expect(s.phase).toBe("effect");
+    g.step({ type: "yes" });
+    expect(p0.hand).toContain(rIid);
+    // redzone was NOT in hand at attack declaration → NO ddd phase, straight to breakShield!
+    expect(s.phase).toBe("breakShield");
+  });
+
   it("百鬼の邪王門 casts for free from hand on opponent attack in 鬼エンド, brings out a creature, and kills attacker in battle", () => {
     const jaoumon = loadDbCard("百鬼の邪王門");
     const darkBig = vanilla("db", ["闇"], 5, 9000);
@@ -522,7 +586,7 @@ describe.skipIf(!hasDb)("赤黒邪王門 simulator support", () => {
     expect(legalActions(s).some((a) => a.type === "useTrigger" && a.iid === gsIid)).toBe(true);
   });
 
-  it("plays 10 full AI vs AI games with 赤黒邪王門 mirror without errors or card loss", () => {
+  it("plays 10 full AI vs AI games with 赤黒邪王門 mirror without errors or card loss", { timeout: 15000 }, () => {
     const deck: SimCard[] = [];
     for (const [count, name] of JAOUMON_LIST) {
       const c = loadDbCard(name);

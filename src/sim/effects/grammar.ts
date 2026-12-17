@@ -20,7 +20,10 @@ interface TriggerMatch {
   oppTurnOnly?: boolean;
   nonSummonOnly?: boolean;
   oncePerTurn?: boolean;
+  oncePerGame?: "finalDeclaration";
+  optional?: boolean;
   condition?: Condition;
+  conditionRace?: string;
 }
 
 const TRIGGER_PREFIXES: [RegExp, TriggerMatch][] = [
@@ -29,6 +32,8 @@ const TRIGGER_PREFIXES: [RegExp, TriggerMatch][] = [
   [/^相手のクリーチャーが出た時、/, { when: ["oppEnter"] }],
   [/^各ターンはじめて、カードがどこからでも相手の墓地に置かれた時、/, { when: ["oppGraveAdded"], oncePerTurn: true }],
   [/^鬼エンド\s*[:：]\s*このクリーチャーが攻撃する時、シールドが1つもないプレイヤーがいれば、/, { when: ["attack"], condition: "oniEnd" }],
+  [/^終極宣言\s*[:：]\s*自分のターンのはじめに、/, { when: ["turnStart"], oncePerGame: "finalDeclaration", optional: true }],
+  [/^このG城が表向きで自分のシールドゾーンに置かれた時、/, { when: ["enter"] }],
   [/^このクリーチャーが(?:バトルゾーンに)?出た時、?または自分のターンのはじめに、/, { when: ["enter", "turnStart"] }],
   [/^このクリーチャーが(?:バトルゾーンに)?出た時、?または攻撃する時、/, { when: ["enter", "attack"] }],
   [/^このクリーチャーが(?:バトルゾーンに)?出た時、/, { when: ["enter"] }],
@@ -56,17 +61,25 @@ export function splitTrigger(line: string): (TriggerMatch & { body: string }) | 
     if (m) {
       let body = line.slice(m[0].length);
       let condition: Condition | undefined = meta.condition;
+      let conditionRace: string | undefined = meta.conditionRace;
       if (!condition) {
-        for (const [cre, cond] of CONDITION_PREFIXES) {
-          const cm = body.match(cre);
-          if (cm) {
-            condition = cond;
-            body = body.slice(cm[0].length);
-            break;
+        const raceCond = body.match(/^自分の他の(.+?)があれば、/);
+        if (raceCond) {
+          condition = "hasOtherRace";
+          conditionRace = raceCond[1]!.trim();
+          body = body.slice(raceCond[0].length);
+        } else {
+          for (const [cre, cond] of CONDITION_PREFIXES) {
+            const cm = body.match(cre);
+            if (cm) {
+              condition = cond;
+              body = body.slice(cm[0].length);
+              break;
+            }
           }
         }
       }
-      return { ...meta, body, ...(condition ? { condition } : {}) };
+      return { ...meta, body, ...(condition ? { condition } : {}), ...(conditionRace ? { conditionRace } : {}) };
     }
   }
   return null;
@@ -156,8 +169,32 @@ export function parseSentence(raw: string, ctx: Ctx): Step[] | null {
   if ((m = s.match(/^(?:自分は)?カードを(\d+)枚引く$/))) return [{ op: "draw", n: Number(m[1]) }];
   if ((m = s.match(/^(?:自分は)?カードを(\d+)枚(?:まで)?引いてもよい$|^(?:自分は)?カードを(\d+)枚まで引く$/)))
     return [{ op: "draw", n: Number(m[1] ?? m[2]), optional: true }];
-  if ((m = s.match(/^自分の山札の上から(\d+)枚(?:目)?をマナゾーンに置(く|いてもよい)$/)))
-    return [{ op: "manaFromDeck", n: Number(m[1]), ...(m[2] !== "く" ? { optional: true } : {}) }];
+  if ((m = s.match(/^自分の山札の上から(\d+)枚(?:目)?を(タップして)?マナゾーンに置(く|いてもよい)$/)))
+    return [{ op: "manaFromDeck", n: Number(m[1]), ...(m[2] ? { tapped: true } : {}), ...(m[3] !== "く" ? { optional: true } : {}) }];
+  if (s === "自分の手札と同じ枚数のカードを引いてもよい") return [{ op: "drawEqualHand", optional: true }];
+  if (s === "自分のマナゾーンにあるカードと同じ枚数、自分の山札の上からマナゾーンに置いてもよい") return [{ op: "manaEqualMana", optional: true }];
+  if ((m = s.match(/^(.+?)・メクレイド(\d+)する$/))) {
+    const as = newVar(ctx);
+    return [{ op: "mekraid", as, race: m[1]!.trim(), maxCost: Number(m[2]) }];
+  }
+  if ((m = s.match(/^自分の他の(.+?)を1つ、マナゾーンに置いてもよい$/))) {
+    const as = newVar(ctx);
+    return [
+      { op: "select", as, from: { zone: "battle", owner: "self", filter: { type: "creature", notSelf: true, race: m[1]!.trim() } }, count: 1, optional: true },
+      { op: "toMana", target: as },
+    ];
+  }
+  if ((m = s.match(/^自分の手札を(\d+)枚(まで)?、?(タップして)?マナゾーンに置く$/))) {
+    const as = newVar(ctx);
+    return [
+      { op: "select", as, from: { zone: "hand", owner: "self" }, count: Number(m[1]), ...(m[2] ? { upTo: true } : {}) },
+      { op: "toMana", target: as, ...(m[3] ? { tapped: true } : {}) },
+    ];
+  }
+  if (s === "自分の手札を1枚表向きにしてもよい") {
+    const as = newVar(ctx);
+    return [{ op: "select", as, from: { zone: "hand", owner: "self" }, count: 1, optional: true }];
+  }
   if ((m = s.match(/^自分の山札の上から(\d+)枚(?:目)?を墓地に置(く|いてもよい)$/)))
     return [{ op: "mill", n: Number(m[1]), ...(m[2] !== "く" ? { optional: true } : {}) }];
   if ((m = s.match(/^相手は自身の山札の上から(\d+)枚(?:目)?を墓地に置く$/)))
@@ -219,14 +256,15 @@ export function parseSentence(raw: string, ctx: Ctx): Step[] | null {
   if ((m = s.match(/^相手は自身の手札を(\d+)枚選び、捨てる$/))) return [{ op: "discard", player: "opponent", n: Number(m[1]), random: false }];
   if (
     (m = s.match(
-      /^(?:コスト(\d+)以下の、?)?(?:((?:(?:光|水|闇|火|自然)(?:または|、)?)+)の)?(?:進化ではない)?クリーチャーを(\d+)体(まで)?、?自分の(手札|墓地|マナゾーン)から出(す|してもよい)$/,
+      /^(?:コスト(\d+)以下の、?)?(?:((?:(?:光|水|闇|火|自然)(?:または|、)?)+)の)?(?:([^、の]+?)・)?(?:進化ではない)?クリーチャーを(\d+)体(まで)?、?自分の(手札|墓地|マナゾーン)から出(す|してもよい)$/,
     ))
   ) {
     const as = newVar(ctx);
     const maxCost = m[1] ? Number(m[1]) : undefined;
     const civs = m[2] ? CIVS.filter((c) => m![2]!.includes(c)) : [];
-    const zone = m[5] === "墓地" ? "graveyard" : m[5] === "マナゾーン" ? "mana" : "hand";
-    const upTo = !!m[4] || m[6] === "してもよい";
+    const race = m[3] ? m[3].trim() : undefined;
+    const zone = m[6] === "墓地" ? "graveyard" : m[6] === "マナゾーン" ? "mana" : "hand";
+    const upTo = !!m[5] || m[7] === "してもよい";
     return [
       {
         op: "select",
@@ -238,9 +276,10 @@ export function parseSentence(raw: string, ctx: Ctx): Step[] | null {
             type: "creature",
             ...(maxCost !== undefined ? { maxCost } : {}),
             ...(civs.length > 0 ? { civs } : {}),
+            ...(race ? { race } : {}),
           },
         },
-        count: Number(m[3]),
+        count: Number(m[4]),
         ...(upTo ? { upTo: true } : {}),
       },
       { op: "toBattle", target: as },
@@ -257,20 +296,20 @@ export function parseSentence(raw: string, ctx: Ctx): Step[] | null {
 
   if (
     (m = s.match(
-      /^(?:((?:(?:光|水|闇|火|自然)(?:または|、)?)+)の)?(クリーチャー|呪文|カード)を(\d+)(?:体|枚)、自分の(墓地|マナゾーン)から手札に戻(す|してもよい)$/,
+      /^(?:((?:(?:光|水|闇|火|自然)(?:または|、)?)+)の)?(クリーチャー|呪文|カード)を(\d+)(?:体|枚)(まで)?、?自分の(墓地|マナゾーン)から手札に戻(す|してもよい)$/,
     ))
   ) {
     const as = newVar(ctx);
     const civs = m[1] ? CIVS.filter((c) => m![1]!.includes(c)) : [];
     const type: "creature" | "spell" | undefined = m[2] === "クリーチャー" ? "creature" : m[2] === "呪文" ? "spell" : undefined;
-    const upTo = m[5] === "してもよい";
+    const upTo = !!m[4] || m[6] === "してもよい";
     const filter = { ...(type ? { type } : {}), ...(civs.length > 0 ? { civs } : {}) };
     return [
       {
         op: "select",
         as,
         from: {
-          zone: m[4] === "墓地" ? "graveyard" : "mana",
+          zone: m[5] === "墓地" ? "graveyard" : "mana",
           owner: "self",
           ...(Object.keys(filter).length > 0 ? { filter } : {}),
         },
@@ -304,7 +343,7 @@ export function parseSentence(raw: string, ctx: Ctx): Step[] | null {
       if (m[1]) steps.push({ op: "power", target: last, plus: Number(m[1]), until: "endOfTurn" });
       return steps;
     }
-    if ((m = s.match(/^その捨てたカードと同じコストの(.+)$/))) {
+    if ((m = s.match(/^その(?:捨てた|表向きにした)カードと同じコストの(.+)$/))) {
       const r2 = readSelector(m[1]!);
       if (r2) {
         const sel = { ...r2.sel, filter: { ...r2.sel.filter, sameCostAs: last } };
@@ -358,10 +397,39 @@ export function parseBody(body: string, ctx: Ctx): Step[] | null {
   const out: Step[] = [];
   for (let i = 0; i < sentences.length; i++) {
     const cur = sentences[i]!;
-    // Multi-sentence pattern: 「自分の山札の上からN枚を見る。その中から、...を出す/手札に加える。残りを山札の下/墓地に置く。」
+    // Multi-sentence pattern: 「自分の山札の上からN枚を見る。その中から、...を出す/手札に加える。残りを山札の下/墓地/マナゾーンに置く。」
     const lookM = cur.match(/^自分の山札の上から(\d+)枚を見る。$/);
     if (lookM && i + 1 < sentences.length) {
-      const pickM = sentences[i + 1]!.match(
+      const nextS = sentences[i + 1]!;
+      const pickManaM = nextS.match(/^その中から(\d+)枚を手札に加え、もう1枚をマナゾーンに置く。$/);
+      if (pickManaM) {
+        const as = newVar(ctx);
+        out.push({
+          op: "lookTop",
+          as,
+          n: Number(lookM[1]),
+          count: Number(pickManaM[1]),
+          to: "hand",
+          rest: "mana",
+        });
+        i += 1;
+        continue;
+      }
+      const pickInlineRestM = nextS.match(/^その中から(\d+)枚を手札に加え、残りを(?:好きな順序で)?(山札の下|墓地)に置く。$/);
+      if (pickInlineRestM) {
+        const as = newVar(ctx);
+        out.push({
+          op: "lookTop",
+          as,
+          n: Number(lookM[1]),
+          count: Number(pickInlineRestM[1]),
+          to: "hand",
+          rest: pickInlineRestM[2] === "墓地" ? "graveyard" : "deckBottom",
+        });
+        i += 1;
+        continue;
+      }
+      const pickM = nextS.match(
         /^その中から、(コスト(\d+)以下の)?(クリーチャー|呪文|カード)を(\d+)(?:体|枚)(まで)?(出す|手札に加える)。$/,
       );
       if (pickM) {
@@ -425,9 +493,16 @@ export function parseBody(body: string, ctx: Ctx): Step[] | null {
 
     let sentence = cur;
     if (sentence.startsWith("そうしたら、")) {
-      const prev = out[out.length - 1];
-      if (!prev || !prev.optional) return null;
-      prev.abortOnDecline = true;
+      // Attach abortOnDecline to the most recent optional step in the previous sentence (e.g. select(optional) + toMana)
+      let optIdx = -1;
+      for (let k = out.length - 1; k >= Math.max(0, out.length - 2); k--) {
+        if (out[k]!.optional) {
+          optIdx = k;
+          break;
+        }
+      }
+      if (optIdx < 0) return null;
+      out[optIdx]!.abortOnDecline = true;
       sentence = sentence.slice("そうしたら、".length);
     }
 
@@ -452,6 +527,7 @@ const NAMED: Record<string, Ability> = {
   パワード・ブレイカー: { kind: "poweredBreaker" },
   "シールド・セイバー": { kind: "shieldSaver" },
   超魂X: { kind: "hyperSoulX" },
+  "メガ・ラスト・バースト": { kind: "megaLastBurst" },
 };
 
 export interface ParsedCard {
@@ -527,13 +603,15 @@ export function parseCardText(lines: string[], isSpell: boolean): ParsedCard {
           abilities.push({
             kind: "triggered",
             when,
-            optional: false,
+            optional: !!trig.optional,
             effect: steps,
             ...(trig.costOverMana ? { costOverMana: true } : {}),
             ...(trig.oppTurnOnly ? { oppTurnOnly: true } : {}),
             ...(trig.nonSummonOnly ? { nonSummonOnly: true } : {}),
             ...(trig.oncePerTurn ? { oncePerTurn: true } : {}),
+            ...(trig.oncePerGame ? { oncePerGame: trig.oncePerGame } : {}),
             ...(trig.condition ? { condition: trig.condition } : {}),
+            ...(trig.conditionRace ? { conditionRace: trig.conditionRace } : {}),
           });
       else unsupported.push(raw);
       continue;

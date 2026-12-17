@@ -12,6 +12,15 @@
 import { legalActions, sameAction, type Action } from "../actions.js";
 import { determinizeState, Game } from "../engine.js";
 import { DEFAULT_EVAL_WEIGHTS, evaluateState, type EvalWeights } from "../eval.js";
+import {
+  findCardRule,
+  hasActiveLockOnBoard,
+  hasCardRole,
+  hasOpponentCheatMeta,
+  opponentShowsCheatThreat,
+  opponentShowsCounterThreat,
+  type DeckPlan,
+} from "../plan.js";
 import { Rng } from "../rng.js";
 import type { GameState, PlayerId } from "../state.js";
 import { formatAction } from "../timeline.js";
@@ -32,6 +41,8 @@ export interface IsmctsOptions {
   rolloutAgent?: Agent;
   /** Evaluation weights for leaf estimation (default DEFAULT_EVAL_WEIGHTS). */
   weights?: EvalWeights;
+  /** Optional deck-level strategic plan ("大局観") applied to this agent's search, priors, and leaf eval. */
+  plan?: DeckPlan;
   name?: string;
 }
 
@@ -60,35 +71,119 @@ function makeNode(parent: MctsNode | null, action: Action | null, decider: Playe
 
 /**
  * Compute lightweight PUCT prior probabilities over `moves` using the rollout policy's top pick
- * plus move-category heuristics so high-value moves are expanded and explored first.
+ * plus move-category heuristics (and optional DeckPlan guidance) so high-value moves are
+ * expanded and explored first without starving strategic "hold / endMain" lines.
  */
-function computePriors(view: PlayerView, moves: Action[], rollout: Agent, rng: Rng): Map<string, number> {
+function computePriors(
+  view: PlayerView,
+  moves: Action[],
+  rollout: Agent,
+  rng: Rng,
+  plan?: DeckPlan,
+): Map<string, number> {
   const preferred = rollout.choose(view, moves, rng);
+  const oppCheatMeta = plan ? hasOpponentCheatMeta(view) : false;
+  const oppThreat = plan ? opponentShowsCheatThreat(view) : false;
+  const oppCounter = plan ? opponentShowsCounterThreat(view) : false;
+  const holdVsCounter = Boolean(plan?.holdAttackVsCounter && oppCounter && !hasActiveLockOnBoard(view));
+  let relaxEndMain = false;
+
+  const handCard = (iid: number) =>
+    view.hand.find((h) => h.iid === iid)?.card ?? view.self.mana.find((m) => m.iid === iid)?.card;
+  const countInHand = (name: string) => view.hand.filter((h) => h.card.name === name).length;
+
   const raw = moves.map((a) => {
     let w = 1.0;
     if (sameAction(a, preferred)) w += 2.6;
     switch (a.type) {
       case "summon":
-      case "cast":
+      case "summonFromMana": {
+        w += 0.6;
+        if (plan) {
+          const c = handCard(a.iid);
+          if (c) {
+            const rule = findCardRule(plan, c);
+            if (rule?.roles.includes("early") && view.turn <= (rule.preferEarlyUntilTurn ?? 3)) {
+              w += 0.8;
+            }
+            if (rule?.roles.includes("cheat_engine") && oppCheatMeta) {
+              w *= 0.45;
+              relaxEndMain = true;
+            }
+            if (rule?.roles.includes("reactive_meta") && view.opponent.shieldCount > 2 && !oppThreat) {
+              const hasSBack = c.abilities.some((ab) => ab.kind === "sBack");
+              if ((hasSBack && view.self.shieldCount >= 1 && countInHand(c.name) <= 1) || view.turn < (rule.holdUntilTurn ?? 3)) {
+                w *= 0.45;
+                relaxEndMain = true;
+              }
+            }
+          }
+        }
+        break;
+      }
+      case "cast": {
+        w += 0.6;
+        if (plan) {
+          const c = handCard(a.iid);
+          if (c && hasCardRole(plan, c, "cheat_engine") && oppCheatMeta) {
+            w *= 0.35;
+            relaxEndMain = true;
+          } else if (c && hasCardRole(plan, c, "early") && view.turn <= (findCardRule(plan, c)?.preferEarlyUntilTurn ?? 3)) {
+            w += 0.7;
+          }
+        }
+        break;
+      }
       case "useTrigger":
-      case "attack":
         w += 0.6;
         break;
-      case "charge":
+      case "attack":
+        w += 0.6;
+        if (holdVsCounter && a.target === "player" && view.opponent.shieldCount > 0) {
+          w *= 0.55;
+        }
+        break;
+      case "useCounter":
+        w += plan?.style === "oni_aggro" ? 1.2 : 0.6;
+        break;
+      case "charge": {
+        w += 0.4;
+        if (plan) {
+          const c = handCard(a.iid);
+          if (c) {
+            const rule = findCardRule(plan, c);
+            if (rule?.roles.includes("key_keep") && countInHand(c.name) <= (rule.keepInHand ?? 1)) {
+              w *= 0.3;
+            }
+          }
+        }
+        break;
+      }
       case "block":
       case "save":
         w += 0.4;
         break;
-      case "skipCharge":
-        w *= view.self.mana.length >= 6 ? 1.0 : 0.4;
+      case "skipCharge": {
+        const target = plan?.targetMana ?? 6;
+        w *= view.self.mana.length >= target ? 1.1 : 0.4;
         break;
+      }
       case "endMain":
-      case "endAttack":
         w *= 0.6;
         break;
+      case "endAttack":
+        w *= holdVsCounter ? 1.15 : 0.6;
+        break;
     }
-    return { key: actionKey(a), w };
+    return { action: a, key: actionKey(a), w };
   });
+
+  if (relaxEndMain) {
+    for (const x of raw) {
+      if (x.action.type === "endMain") x.w = Math.max(x.w, 1.3);
+    }
+  }
+
   const sum = raw.reduce((acc, x) => acc + x.w, 0) || 1;
   const map = new Map<string, number>();
   for (const x of raw) map.set(x.key, x.w / sum);
@@ -100,12 +195,15 @@ function runSearch(
   legal: Action[],
   rng: Rng,
   determinize: (r: Rng) => GameState,
-  opts: Required<Pick<IsmctsOptions, "budget" | "exploreC" | "rolloutTurns" | "maxRolloutActions" | "rolloutAgent" | "weights">>,
+  opts: Required<Pick<IsmctsOptions, "budget" | "exploreC" | "rolloutTurns" | "maxRolloutActions" | "rolloutAgent" | "weights">> & {
+    oppRolloutAgent: Agent;
+    plan?: DeckPlan;
+  },
 ): { root: MctsNode; rootChildren: MctsNode[]; preferred: Action } {
   const me = view.me;
   const root = makeNode(null, null, me, 1);
   const rootKeys = new Set(legal.map(actionKey));
-  const rootPriors = computePriors(view, legal, opts.rolloutAgent, new Rng(rng.int(2 ** 31)));
+  const rootPriors = computePriors(view, legal, opts.rolloutAgent, new Rng(rng.int(2 ** 31)), opts.plan);
 
   for (let iter = 0; iter < opts.budget; iter++) {
     const det = determinize(rng);
@@ -135,7 +233,16 @@ function runSearch(
 
       if (untried.length > 0) {
         // Order expansion by prior probability (highest prior expanded first)
-        const priors = node === root ? rootPriors : computePriors(observe(g.state, decider), moves, opts.rolloutAgent, simRng);
+        const priors =
+          node === root
+            ? rootPriors
+            : computePriors(
+                observe(g.state, decider),
+                moves,
+                decider === me ? opts.rolloutAgent : opts.oppRolloutAgent,
+                simRng,
+                decider === me ? opts.plan : undefined,
+              );
         let pick = untried[0]!;
         let bestPrior = -1;
         for (const u of untried) {
@@ -177,12 +284,14 @@ function runSearch(
       const p = g.state.decider;
       const moves = legalActions(g.state);
       if (moves.length === 0) break;
-      const a = moves.length === 1 ? moves[0]! : opts.rolloutAgent.choose(observe(g.state, p), moves, simRng);
+      const agent = p === me ? opts.rolloutAgent : opts.oppRolloutAgent;
+      const a = moves.length === 1 ? moves[0]! : agent.choose(observe(g.state, p), moves, simRng);
       g.step(a);
       steps++;
     }
 
-    const p0Value = evaluateState(g.state, 0, opts.weights);
+    const myValue = evaluateState(g.state, me, opts.weights, opts.plan);
+    const p0Value = me === 0 ? myValue : 1 - myValue;
 
     // 4. Backpropagation
     let cur: MctsNode | null = node;
@@ -248,8 +357,10 @@ export function analyzePosition(state: GameState, opts: IsmctsOptions & { seed?:
     exploreC: opts.exploreC ?? 1.25,
     rolloutTurns: opts.rolloutTurns ?? 2,
     maxRolloutActions: opts.maxRolloutActions ?? 60,
-    rolloutAgent: opts.rolloutAgent ?? greedyAgent(),
+    rolloutAgent: opts.rolloutAgent ?? greedyAgent(opts.plan ? { plan: opts.plan } : {}),
+    oppRolloutAgent: opts.rolloutAgent ?? greedyAgent(),
     weights: opts.weights ?? DEFAULT_EVAL_WEIGHTS,
+    plan: opts.plan,
   };
   const { rootChildren } = runSearch(view, legal, rng, (r) => determinizeState(state, viewer, r), fullOpts);
 
@@ -271,10 +382,13 @@ export function ismctsAgent(opts: IsmctsOptions = {}): Agent {
     exploreC: opts.exploreC ?? 1.25,
     rolloutTurns: opts.rolloutTurns ?? 2,
     maxRolloutActions: opts.maxRolloutActions ?? 60,
-    rolloutAgent: opts.rolloutAgent ?? greedyAgent(),
+    rolloutAgent: opts.rolloutAgent ?? greedyAgent(opts.plan ? { plan: opts.plan } : {}),
+    oppRolloutAgent: opts.rolloutAgent ?? greedyAgent(),
     weights: opts.weights ?? DEFAULT_EVAL_WEIGHTS,
+    plan: opts.plan,
   };
-  const name = opts.name ?? (opts.budget && opts.budget !== 100 ? `ismcts(${opts.budget})` : "ismcts");
+  const baseName = opts.budget && opts.budget !== 100 ? `ismcts(${opts.budget})` : "ismcts";
+  const name = opts.name ?? (opts.plan ? `${baseName}+plan` : baseName);
 
   return {
     name,

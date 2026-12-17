@@ -6,6 +6,7 @@ import { SimBoard, type Perspective } from "../components/SimBoard";
 import { END_REASON_LABEL } from "../../../src/sim/log";
 import { analyzePosition, type AnalyzedMove } from "../../../src/sim/agents/ismcts";
 import { evaluateState } from "../../../src/sim/eval";
+import { resolveDeckPlan } from "../../../src/sim/plan";
 import type { GameRecord } from "../../../src/sim/runner";
 import { buildTimeline, PHASE_LABEL, type ReplayStep } from "../../../src/sim/timeline";
 import type { SimGameMeta, SimRunSummary } from "../../../src/server/sim-api";
@@ -52,8 +53,9 @@ export function SimPage() {
   const [showDebug, setShowDebug] = useState(false);
   const [cardModalId, setCardModalId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
-  const [analysis, setAnalysis] = useState<{ step: number; moves: AnalyzedMove[] } | null>(null);
+  const [analysis, setAnalysis] = useState<{ step: number; moves: AnalyzedMove[]; planName: string | null } | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
+  const [useDeckPlan, setUseDeckPlan] = useState(true);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const activeLogRef = useRef<HTMLLIElement>(null);
@@ -124,13 +126,16 @@ export function SimPage() {
     setAnalyzing(true);
     window.setTimeout(() => {
       try {
-        const moves = analyzePosition(current.state, { budget: 300, seed: (record?.seed ?? 1) + current.index });
-        setAnalysis({ step: current.index, moves });
+        const decider = current.state.decider;
+        const deckCards = record?.decks[decider]?.map((c) => c.name);
+        const plan = useDeckPlan ? resolveDeckPlan(undefined, deckCards) : undefined;
+        const moves = analyzePosition(current.state, { budget: 300, seed: (record?.seed ?? 1) + current.index, plan });
+        setAnalysis({ step: current.index, moves, planName: plan?.name ?? null });
       } finally {
         setAnalyzing(false);
       }
     }, 10);
-  }, [current, record]);
+  }, [current, record, useDeckPlan]);
 
   // Turn boundary indices for << / >> navigation
   const turnStarts = useMemo(() => {
@@ -503,15 +508,30 @@ export function SimPage() {
                 <div className="sim-analyze-box">
                   <div className="sim-panel-head">
                     <strong>局面検討（ISMCTS）</strong>
-                    <button
-                      type="button"
-                      className="sim-btn"
-                      onClick={runAnalyze}
-                      disabled={analyzing || current.state.phase === "over"}
-                    >
-                      {analyzing ? "探索中…" : "この局面を検討 (300回)"}
-                    </button>
+                    <div className="sim-toolbar-group">
+                      <label className="small muted" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <input
+                          type="checkbox"
+                          checked={useDeckPlan}
+                          onChange={(e) => setUseDeckPlan(e.target.checked)}
+                        />
+                        大局観
+                      </label>
+                      <button
+                        type="button"
+                        className="sim-btn"
+                        onClick={runAnalyze}
+                        disabled={analyzing || current.state.phase === "over"}
+                      >
+                        {analyzing ? "探索中…" : "この局面を検討 (300回)"}
+                      </button>
+                    </div>
                   </div>
+                  {analysis && analysis.step === current.index && (
+                    <div className="muted small" style={{ marginBottom: 4 }}>
+                      適用プラン：{analysis.planName ?? "なし（汎用探索）"}
+                    </div>
+                  )}
                   {analysis && analysis.step === current.index && (
                     <ul className="sim-pv-list">
                       {analysis.moves.slice(0, 5).map((m, idx) => (

@@ -7,9 +7,10 @@
  */
 import { has } from "./abilities.js";
 import { currentPower, effectiveBreaks, effectiveHas, isSick } from "./actions.js";
-import type { SimCard } from "./cards.js";
+import { hasRace, type SimCard } from "./cards.js";
 import type { Effect } from "./effects/types.js";
 import { activeCard, cardOf, other, type GameState, type PlayerId } from "./state.js";
+import { evaluatePlanBonus, type DeckPlan } from "./plan.js";
 
 export const FEATURE_NAMES = [
   "shields",
@@ -127,7 +128,10 @@ function sideFeatures(s: GameState, p: PlayerId) {
         const b = Math.max(1, effectiveBreaks(s, c.iid, Math.max(1, oppShields), pwr));
         readyBreakers += b;
         readyAttackers += 1;
-        if (has(card, "unblockable")) unblockableBreakers += b;
+        const isUnblockable =
+          has(card, "unblockable") ||
+          pl.battle.some((b) => activeCard(s, b.iid).abilities.some((a) => a.kind === "auraUnblockable" && hasRace(card.races, a.race)));
+        if (isUnblockable) unblockableBreakers += b;
       }
     }
   }
@@ -203,7 +207,12 @@ export function sigmoid(z: number): number {
 }
 
 /** Estimate win probability in [0, 1] for `me` from any GameState. */
-export function evaluateState(s: GameState, me: PlayerId, weights: EvalWeights = DEFAULT_EVAL_WEIGHTS): number {
+export function evaluateState(
+  s: GameState,
+  me: PlayerId,
+  weights: EvalWeights = DEFAULT_EVAL_WEIGHTS,
+  plan?: DeckPlan,
+): number {
   if (s.phase === "over") {
     if (s.winner === me) return 1;
     if (s.winner === null) return 0.5;
@@ -213,6 +222,9 @@ export function evaluateState(s: GameState, me: PlayerId, weights: EvalWeights =
   let z = 0;
   for (let i = 0; i < FEATURE_NAMES.length; i++) {
     z += f[i]! * weights[FEATURE_NAMES[i]!];
+  }
+  if (plan) {
+    z += evaluatePlanBonus(s, me, plan);
   }
   return sigmoid(z);
 }

@@ -2,9 +2,10 @@
  * Which cards a selector matches, from the point of view of the ability's controller.
  * Battle-zone creatures protected by ジャストダイバー cannot be chosen by the opponent of their owner.
  */
+import { has } from "../abilities.js";
 import { currentPower, isProtected } from "../actions.js";
-import { spellFaceOf } from "../cards.js";
-import { other, type GameState, type PlayerId } from "../state.js";
+import { hasRace, spellFaceOf } from "../cards.js";
+import { activeCard, other, type GameState, type PlayerId } from "../state.js";
 import type { Selector, Zone } from "./types.js";
 
 export function zoneCards(s: GameState, p: PlayerId, zone: Zone): number[] {
@@ -40,6 +41,7 @@ export function matchesFilter(
   chooser: PlayerId,
   source: number,
   vars?: Record<string, number[]>,
+  choosing = true,
 ): boolean {
   const card = s.instances[iid]!.card;
   if (f.notSelf && iid === source) return false;
@@ -47,6 +49,7 @@ export function matchesFilter(
   if (f.maxCost !== undefined && card.cost > f.maxCost) return false;
   if (f.minCost !== undefined && card.cost < f.minCost) return false;
   if (f.civs && !card.civs.some((c) => f.civs!.includes(c))) return false;
+  if (f.race && !hasRace(card.races, f.race)) return false;
   if (f.sameCostAs !== undefined) {
     const refIids = vars?.[f.sameCostAs] ?? [];
     if (refIids.length === 0) return false;
@@ -61,7 +64,7 @@ export function matchesFilter(
     const power = currentPower(s, iid, false);
     if (f.maxPower !== undefined && power > f.maxPower) return false;
     if (f.minPower !== undefined && power < f.minPower) return false;
-    if (owner !== chooser && isProtected(s, c)) return false; // 相手に選ばれない
+    if (choosing && owner !== chooser && isProtected(s, c)) return false; // 相手に選ばれない (選ぶ効果のみ)
   } else {
     if (f.maxPower !== undefined && card.power > f.maxPower) return false;
     if (f.minPower !== undefined && card.power < f.minPower) return false;
@@ -76,14 +79,20 @@ export function candidates(
   chooser: PlayerId,
   source: number,
   vars?: Record<string, number[]>,
+  choosing = true,
 ): number[] {
   const owners: PlayerId[] = sel.owner === "self" ? [controller] : sel.owner === "opponent" ? [other(controller)] : [controller, other(controller)];
   const f = sel.filter ?? {};
   const out: number[] = [];
   for (const p of owners) {
     for (const iid of zoneCards(s, p, sel.zone)) {
-      if (matchesFilter(s, iid, p, sel.zone, f, chooser, source, vars)) out.push(iid);
+      if (matchesFilter(s, iid, p, sel.zone, f, chooser, source, vars, choosing)) out.push(iid);
     }
+  }
+  if (choosing && sel.zone === "battle" && out.length > 1) {
+    // 対象誘導 (同期の妖精): when opponent chooses a creature, must choose a `mustBeChosen` creature if able
+    const forced = out.filter((iid) => s.instances[iid]!.owner !== chooser && has(activeCard(s, iid), "mustBeChosen"));
+    if (forced.length > 0) return forced;
   }
   if (f.lowestPower && sel.zone === "battle" && out.length > 0) {
     let minP = Infinity;

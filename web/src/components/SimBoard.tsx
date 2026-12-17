@@ -126,7 +126,13 @@ function HandCard({
       <div className="sim-card-top">
         <span className="sim-cost">{card.spellFace ? `${card.cost}/${card.spellFace.cost}` : card.cost}</span>
         <span className="sim-type">
-          {card.type === "spell" ? "呪文" : card.spellFace ? `ツ / ${card.power.toLocaleString()}` : card.power.toLocaleString()}
+          {card.type === "spell"
+            ? "呪文"
+            : card.type === "gCastle"
+              ? "G城"
+              : card.spellFace
+                ? `ツ / ${card.power.toLocaleString()}`
+                : card.power.toLocaleString()}
         </span>
       </div>
       <div className="sim-card-name">{card.name}</div>
@@ -365,7 +371,7 @@ export function SimBoard({ step, agents, perspective, onSelectCard }: Props) {
                 iid={iid}
                 index={idx}
                 isExLife={exShields.has(iid)}
-                reveal={secretReveal}
+                reveal={secretReveal || ps.faceUpShields.includes(iid)}
                 diff={diff}
                 onSelect={onSelectCard}
               />

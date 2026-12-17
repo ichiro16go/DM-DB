@@ -14,6 +14,7 @@ export interface SimSpellFace {
   civs: Civ[];
   cost: number;
   abilities: Ability[];
+  races?: string[];
   text?: string[];
 }
 
@@ -30,7 +31,7 @@ export interface SimCard {
   civs: Civ[]; // empty = 無色 (no civ needed to pay)
   cost: number;
   power: number;
-  type: "creature" | "spell"; // spells have power 0; twinpact has type "creature" + spellFace
+  type: "creature" | "spell" | "gCastle"; // spells & gCastles have power 0; twinpact has type "creature" + spellFace
   abilities: Ability[];
   /** the printed ability lines (for records) */
   text?: string[];
@@ -40,11 +41,14 @@ export interface SimCard {
   spellFace?: SimSpellFace;
   /** Hyper mode face of a 超化獣 (Zラッシュ / ハイパー化). */
   hyperFace?: SimHyperFace;
-  /** Races on the primary face (optional, for race-based mechanics like ササゲール/種族サポート). */
+  /** Races on the primary face (optional, for race-based mechanics like ジャイアント / ササゲール). */
   races?: string[];
 }
 
 export const isCiv = (c: string): c is Civ => (CIVS as string[]).includes(c);
+
+/** Duel Masters race check: matches when any race string contains `race` (e.g. "ジャイアント・スノーフェアリー" matches "ジャイアント"). */
+export const hasRace = (races: readonly string[] | undefined, race: string): boolean => !!races?.some((r) => r.includes(race));
 
 /** Payment requirement (cost + civilizations) for playing a card face. */
 export interface FacePayment {
@@ -57,7 +61,7 @@ export const creaturePayment = (c: SimCard): FacePayment => ({ cost: c.cost, civ
 
 /** Spell face of `c` (either a single-face spell or the spell half of a twinpact), or null. */
 export function spellFaceOf(c: SimCard): SimSpellFace | null {
-  if (c.type === "spell") return { name: c.name, civs: c.civs, cost: c.cost, abilities: c.abilities, text: c.text };
+  if (c.type === "spell") return { name: c.name, civs: c.civs, cost: c.cost, abilities: c.abilities, races: c.races, text: c.text };
   return c.spellFace ?? null;
 }
 
@@ -148,6 +152,7 @@ export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean 
         civs: sCivs,
         cost: sCost,
         abilities: p1.abilities,
+        ...(f1.races?.length ? { races: f1.races } : {}),
         text: f1.abilities,
       },
     };
@@ -155,19 +160,24 @@ export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean 
 
   const f = c.faces[0];
   const isSpell = !!f && f.type === "呪文";
-  if (!f || c.faces.length !== 1 || (!isSpell && (!/クリーチャー/.test(f.type) || /進化/.test(f.type))))
-    throw new UnsupportedCardError(`《${c.name}》は使えません（通常のクリーチャー・呪文・ツインパクトのみ）`);
+  const isGCastle = !!f && f.type === "G城";
+  const isEvo = !!f && /進化/.test(f.type) && /クリーチャー/.test(f.type);
+  const isCreature = !!f && /クリーチャー/.test(f.type);
+  if (!f || c.faces.length !== 1 || (!isSpell && !isGCastle && !isCreature))
+    throw new UnsupportedCardError(`《${c.name}》は使えません（通常のクリーチャー・進化クリーチャー・呪文・G城・ツインパクト・超化獣のみ）`);
   const parsed = parseCardText(f.abilities, isSpell);
   if (parsed.unsupported.length > 0 && !opts.ignoreAbilities)
     throw new UnsupportedCardError(`《${c.name}》は未対応の能力を持ちます: ${parsed.unsupported.join(" / ")}`);
-  if (c.minCost === null || (!isSpell && f.power === null)) throw new UnsupportedCardError(`《${c.name}》はコストかパワーが不明です`);
+  if (isEvo && !parsed.abilities.some((a) => a.kind === "evo") && !opts.ignoreAbilities)
+    throw new UnsupportedCardError(`《${c.name}》は未対応の進化条件を持ちます`);
+  if (c.minCost === null || (!isSpell && !isGCastle && f.power === null)) throw new UnsupportedCardError(`《${c.name}》はコストかパワーが不明です`);
   return {
     id: String(c.id),
     name: c.name,
     civs: c.civs.filter(isCiv),
     cost: c.minCost,
-    power: isSpell ? 0 : f.power!,
-    type: isSpell ? "spell" : "creature",
+    power: isSpell || isGCastle ? 0 : f.power!,
+    type: isSpell ? "spell" : isGCastle ? "gCastle" : "creature",
     abilities: parsed.abilities,
     ...(f.races?.length ? { races: f.races } : {}),
     text: f.abilities,

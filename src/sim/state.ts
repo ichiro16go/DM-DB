@@ -1,5 +1,5 @@
 import type { Civ, SimCard } from "./cards.js";
-import type { Effect, Step, Until } from "./effects/types.js";
+import type { Effect, Step, Until, Zone } from "./effects/types.js";
 import type { SimConfig } from "./config.js";
 
 export type MoveTo = "hand" | "mana" | "graveyard" | "deckBottom" | "shield" | "battle";
@@ -39,7 +39,8 @@ export interface PlayerState {
   hand: number[];
   mana: ManaSlot[];
   battle: Creature[];
-  shields: number[]; // face down; index = position
+  shields: number[]; // index = position (face-down unless listed in faceUpShields)
+  faceUpShields: number[]; // G城等、表向きでシールドゾーンにあるカード
   graveyard: number[];
   /** a spell being cast (until it finishes resolving) */
   resolving: number[];
@@ -56,6 +57,8 @@ export interface PendingAbility {
   effect: Effect;
   /** The card that caused an external trigger (e.g. oppEnter creature iid). */
   triggerTarget?: number;
+  /** Once-per-game marker (e.g. 終極宣言). */
+  oncePerGame?: "finalDeclaration";
 }
 
 /** The ability being resolved now. */
@@ -84,14 +87,13 @@ export type Prompt =
       min: number;
       max: number;
       reveal?: boolean;
-      lookTop?: { looked: number[]; to: "battle" | "hand"; rest: "deckBottom" | "graveyard" };
+      lookTop?: { looked: number[]; to: "battle" | "hand" | "mekraid"; rest: "deckBottom" | "graveyard" | "mana" };
     };
 
 /** What to do after the pending abilities are resolved (data only, so the state stays cloneable). */
 export type Continuation =
   | { k: "phase"; phase: "charge" | "main" | "attack" | "breakShield"; decider: PlayerId }
   | { k: "drawStep" }
-  | { k: "dddStep" }
   | { k: "counterStep"; player: PlayerId }
   | { k: "afterAttack" }
   | { k: "blockedBattle"; blocker: number }
@@ -132,24 +134,45 @@ export interface PendingLeaveSave {
   to: MoveTo;
   reason: "destroy" | "effect";
 }
+/** A pending battle redirect choice (e.g. 銀河竜 ゴルファンタジスタ). */
+export interface PendingBattle {
+  attacker: number;
+  defender: number;
+  attacking: boolean;
+  redirectOwner: PlayerId;
+  candidates: number[];
+}
+/** A pending evolution base choice when a NEO / G-NEO / regular evolution creature enters via an effect. */
+export interface PendingEvo {
+  player: PlayerId;
+  iid: number;
+  summoned: boolean;
+  tapped?: boolean;
+  fromZone: Zone;
+  emitSummon?: boolean;
+  triggerBonus?: Step[] | null;
+}
 export type { Until };
 
 /**
  * charge / main / attack / breakShield: the active player decides.
- * block / save / trigger / counter / sBack / leaveSave: `state.decider` decides.
+ * block / save / trigger / counter / sBack / leaveSave / revChange / battleRedirect / evoBase: `state.decider` decides.
  * effect: whoever the current prompt asks (resolving spells and triggered abilities).
  */
 export type Phase =
   | "charge"
   | "main"
   | "attack"
+  | "revChange"
   | "ddd"
   | "counter"
   | "block"
+  | "battleRedirect"
   | "breakShield"
   | "save"
   | "sBack"
   | "leaveSave"
+  | "evoBase"
   | "trigger"
   | "effect"
   | "over";
@@ -166,7 +189,16 @@ export interface GameState {
   decider: PlayerId;
   phase: Phase;
   /** the attack being resolved (from declaration until its battle or breaks are done) */
-  pendingAttack: { attacker: number; target: "player" | number } | null;
+  pendingAttack: {
+    attacker: number;
+    target: "player" | number;
+    /** cards in each player's hand at the moment this attack was declared (only these may use 革命チェンジ / D・D・D / 鬼エンド詠唱) */
+    handAtDeclare: [number[], number[]];
+    /** whether 鬼エンド (a player at 0 shields) was already met at attack declaration */
+    oniEndAtDeclare: boolean;
+    /** attack-declaration hand steps that run immediately on declaration before attack triggers resolve */
+    declareSteps: ("revChange" | "ddd")[];
+  } | null;
   /** set while the attacking player chooses which shield(s) to break; `broken` = shields broken by this attack so far */
   pendingBreak: { attacker: number; remaining: number; broken: number[]; saving?: number } | null;
   /** S・トリガー cards (in the defender's hand) that may still be used */
@@ -181,8 +213,17 @@ export interface GameState {
   costDiscounts: CostDiscount[];
   pendingSBacks: PendingSBack[];
   pendingLeaveSaves: PendingLeaveSave[];
+  pendingBattle: PendingBattle | null;
+  pendingEvos: PendingEvo[];
   /** whether each player's graveyard has already received a card this turn (for 「各ターンはじめて、相手の墓地に置かれた時」) */
   graveAddedThisTurn: [boolean, boolean];
+  /** per-turn counts for 「各ターンN回まで」 limits (一音の妖精 / クリン・ラビィ等) */
+  spellsCastThisTurn: [number, number];
+  creaturesEnteredThisTurn: [number, number];
+  /** iids of `manaSummonOnce` creatures whose once-per-turn mana summon has been used this turn */
+  manaSummonUsedThisTurn: number[];
+  /** whether each player has used 終極宣言 in this game */
+  finalDeclarationUsed: [boolean, boolean];
   /** abilities resolved since the last player action (loop guard) */
   chain: number;
   /** whether any creature attacked during the current turn */
@@ -222,6 +263,7 @@ function clonePlayer(p: PlayerState): PlayerState {
     mana: p.mana.map((m) => ({ iid: m.iid, tapped: m.tapped })),
     battle: p.battle.map((c) => ({ ...c, ...(c.under ? { under: c.under.slice() } : {}) })),
     shields: p.shields.slice(),
+    faceUpShields: p.faceUpShields.slice(),
     graveyard: p.graveyard.slice(),
     resolving: p.resolving.slice(),
     chargesThisTurn: p.chargesThisTurn,
@@ -278,7 +320,15 @@ export const cloneState = (s: GameState): GameState => ({
   active: s.active,
   decider: s.decider,
   phase: s.phase,
-  pendingAttack: s.pendingAttack ? { ...s.pendingAttack } : null,
+  pendingAttack: s.pendingAttack
+    ? {
+        attacker: s.pendingAttack.attacker,
+        target: s.pendingAttack.target,
+        handAtDeclare: [s.pendingAttack.handAtDeclare[0].slice(), s.pendingAttack.handAtDeclare[1].slice()],
+        oniEndAtDeclare: s.pendingAttack.oniEndAtDeclare,
+        declareSteps: s.pendingAttack.declareSteps.slice(),
+      }
+    : null,
   pendingBreak: s.pendingBreak ? { ...s.pendingBreak, broken: s.pendingBreak.broken.slice() } : null,
   pendingTriggers: s.pendingTriggers.slice(),
   queue: s.queue.map((q) => ({ ...q })),
@@ -290,7 +340,13 @@ export const cloneState = (s: GameState): GameState => ({
   costDiscounts: s.costDiscounts.map((d) => ({ ...d, expires: { ...d.expires }, ...(d.civs ? { civs: d.civs.slice() } : {}) })),
   pendingSBacks: s.pendingSBacks.map((b) => ({ ...b })),
   pendingLeaveSaves: s.pendingLeaveSaves.map((ls) => ({ ...ls })),
+  pendingBattle: s.pendingBattle ? { ...s.pendingBattle, candidates: s.pendingBattle.candidates.slice() } : null,
+  pendingEvos: s.pendingEvos.map((pe) => ({ ...pe })),
   graveAddedThisTurn: [s.graveAddedThisTurn[0], s.graveAddedThisTurn[1]],
+  spellsCastThisTurn: [s.spellsCastThisTurn[0], s.spellsCastThisTurn[1]],
+  creaturesEnteredThisTurn: [s.creaturesEnteredThisTurn[0], s.creaturesEnteredThisTurn[1]],
+  manaSummonUsedThisTurn: s.manaSummonUsedThisTurn.slice(),
+  finalDeclarationUsed: [s.finalDeclarationUsed[0], s.finalDeclarationUsed[1]],
   chain: s.chain,
   attackedThisTurn: s.attackedThisTurn,
   nextAbilityId: s.nextAbilityId,

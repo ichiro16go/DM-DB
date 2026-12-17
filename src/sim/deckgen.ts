@@ -72,6 +72,17 @@ export const ABILITY_SCORE: Record<AbilityKind, number | ((a: Ability) => number
   oppEntersTapped: (a) => (a.kind === "oppEntersTapped" ? (a.battle ? 2.5 : 1.5) : 0),
   leaveReplaceSacrifice: 1.5,
   lockShieldTrigger: 1.0,
+  evo: 0.5,
+  gZero: 2.0,
+  costReduce: 2.0,
+  revChange: 2.2,
+  auraUnblockable: 2.0,
+  manaSummonOnce: 2.0,
+  mustBeChosen: 1.2,
+  megaLastBurst: 1.8,
+  ultraSaver: 1.4,
+  battleRedirect: 1.5,
+  oppLimit: 2.5,
 };
 
 /**
@@ -101,6 +112,10 @@ export const EFFECT_SCORE: Partial<Record<StepOp, number>> = {
   power: 0.3,
   cannotAttack: 0.6,
   costDiscount: 2.5,
+  mekraid: 3.0,
+  drawEqualHand: 2.5,
+  manaEqualMana: 2.0,
+  castSelfSpell: 2.0,
 };
 
 /** Operations that hurt their controller when aimed at their own cards (their score counts negative). */

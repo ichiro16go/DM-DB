@@ -8,6 +8,15 @@ import type { Action } from "../actions.js";
 import { spellFaceOf, type SimCard } from "../cards.js";
 import { cardScore, effectScore } from "../deckgen.js";
 import type { Effect } from "../effects/types.js";
+import {
+  findCardRule,
+  hasActiveLockOnBoard,
+  hasCardRole,
+  hasOpponentCheatMeta,
+  opponentShowsCheatThreat,
+  opponentShowsCounterThreat,
+  type DeckPlan,
+} from "../plan.js";
 import type { PlayerView, SeenCard, SeenCreature } from "../view.js";
 import type { Agent } from "./agent.js";
 
@@ -34,6 +43,8 @@ export interface GreedyParams {
   saveIfScoreAtMost: number;
   /** play a card that mills my own deck only if my deck holds more than (milled cards × this) */
   millSafety: number;
+  /** optional deck-level strategic plan ("大局観") */
+  plan?: DeckPlan;
 }
 
 export const DEFAULT_GREEDY: GreedyParams = {
@@ -56,27 +67,96 @@ const spellEffect = (c: SimCard): Effect | null => {
   return a && a.kind === "spell" ? a.effect : null;
 };
 
-/** Does the effect need opponent creatures to do anything (removal), and are there none? Then casting is a waste. */
+/** Does the effect need cards in a zone that currently has no matching candidates? Then using it is a waste. */
 function pointless(view: PlayerView, e: Effect): boolean {
   const steps = Array.isArray(e) ? e : e.modes.flat();
   const needsOpp =
     steps.length > 0 &&
     steps.every((st) => st.op !== "select" || (st.from.owner === "opponent" && st.from.zone === "battle")) &&
     steps.some((st) => st.op === "select");
-  return needsOpp && view.opponent.battle.length === 0;
+  if (needsOpp && view.opponent.battle.length === 0) return true;
+  // Reanimate / graveyard recovery mode when no matching card exists in own graveyard
+  const graveSel = steps.find((st) => st.op === "select" && st.from.owner === "self" && st.from.zone === "graveyard");
+  if (graveSel && graveSel.op === "select" && steps.every((st) => st.op === "select" || st.op === "toBattle" || st.op === "toHand")) {
+    const f = graveSel.from.filter ?? {};
+    const hasMatch = view.self.graveyard.some((g) => {
+      if (f.type && g.card.type !== f.type) return false;
+      if (f.maxCost !== undefined && g.card.cost > f.maxCost) return false;
+      if (f.civs && !g.card.civs.some((c) => f.civs!.includes(c))) return false;
+      return true;
+    });
+    if (!hasMatch) return true;
+  }
+  return false;
 }
 
 const civsIn = (cards: SimCard[]) => new Set(cards.flatMap((c) => c.civs));
 const atk = (c: SimCard) => battlePower(c, true);
 const def = (c: SimCard) => battlePower(c, false);
 
+/** Count how many copies of a card with the same name are currently in hand. */
+function handCopies(view: PlayerView, name: string): number {
+  let n = 0;
+  for (const h of view.hand) if (h.card.name === name) n++;
+  return n;
+}
+
+/** Whether a card should be protected from routine mana charging under `plan`. */
+function isProtectedKeep(view: PlayerView, card: SimCard, plan?: DeckPlan): boolean {
+  const rule = findCardRule(plan, card);
+  if (!rule) return false;
+  if (rule.roles.includes("lock_finisher") && opponentShowsCounterThreat(view)) {
+    return handCopies(view, card.name) <= 1;
+  }
+  if (!rule.roles.includes("key_keep")) return false;
+  const keep = rule.keepInHand ?? 1;
+  return handCopies(view, card.name) <= keep;
+}
+
+/** Whether a reactive meta creature should be held in hand rather than played prematurely. */
+function shouldHoldReactiveMeta(view: PlayerView, card: SimCard, plan?: DeckPlan): boolean {
+  const rule = findCardRule(plan, card);
+  if (!rule || !rule.roles.includes("reactive_meta")) return false;
+  // If opponent is low on shields or already threatening lethal, commit to board
+  if (view.opponent.shieldCount <= 2) return false;
+  // S・バック creatures (e.g. ゲドウ大権現) are much stronger held in hand while we still have shields
+  const hasSBack = card.abilities.some((a) => a.kind === "sBack");
+  if (hasSBack && view.self.shieldCount >= 1 && handCopies(view, card.name) <= 1 && !opponentShowsCheatThreat(view)) {
+    return true;
+  }
+  const minTurn = rule.holdUntilTurn ?? 3;
+  if (view.turn < minTurn && !opponentShowsCheatThreat(view)) {
+    return true;
+  }
+  return false;
+}
+
 /** Which hand card to put into mana: one whose civ the mana lacks, else the least castable soon / least valuable. */
-function chooseCharge(view: PlayerView, candidates: SeenCard[]): SeenCard {
+function chooseCharge(view: PlayerView, candidates: SeenCard[], plan?: DeckPlan): SeenCard {
   const manaCivs = civsIn(view.self.mana.map((m) => m.card));
   const manaSize = view.self.mana.length + 1;
-  const missing = candidates.filter((c) => c.card.civs.some((x) => !manaCivs.has(x)));
-  if (missing.length > 0 && view.self.mana.length < 3) return missing.sort((a, b) => b.card.cost - a.card.cost)[0]!;
-  return [...candidates].sort((a, b) => b.card.cost - manaSize - (a.card.cost - manaSize) || cardScore(a.card) - cardScore(b.card) || a.iid - b.iid)[0]!;
+  const wantCivs = plan?.requiredCivs ? new Set(plan.requiredCivs) : null;
+
+  const chargeScore = (sc: SeenCard): number => {
+    let score = (sc.card.cost - manaSize) * 2 - cardScore(sc.card) * 0.25;
+    // Strongly avoid charging protected key_keep cards (e.g. 百鬼の邪王門) unless no other option
+    if (isProtectedKeep(view, sc.card, plan)) {
+      score -= 100;
+    }
+    // Prefer fixing missing required civilizations in early turns
+    const addsMissingCiv = sc.card.civs.some((x) => !manaCivs.has(x) && (!wantCivs || wantCivs.has(x)));
+    if (addsMissingCiv && view.self.mana.length < 3) {
+      score += 30;
+    }
+    // Avoid charging early setup cards we can play right now on turns 1-2
+    const rule = findCardRule(plan, sc.card);
+    if (rule?.roles.includes("early") && view.turn <= (rule.preferEarlyUntilTurn ?? 2) && sc.card.cost <= manaSize) {
+      score -= 20;
+    }
+    return score;
+  };
+
+  return [...candidates].sort((a, b) => chargeScore(b) - chargeScore(a) || a.iid - b.iid)[0]!;
 }
 
 /** Opponent creatures that could block `attacker` (attacking the player, or a creature `target`). */
@@ -91,8 +171,9 @@ const survivesBlocks = (view: PlayerView, attacker: SimCard, target: "player" | 
 
 export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
   const p = { ...DEFAULT_GREEDY, ...params };
+  const plan = p.plan;
   return {
-    name: "greedy",
+    name: plan ? `greedy(${plan.id})` : "greedy",
     choose(view, legal) {
       const first = (t: Action["type"]) => legal.find((a) => a.type === t);
       switch (view.phase) {
@@ -111,23 +192,46 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
             view.opponent.mana.filter((m) => m.card.civs.includes("闇")).length +
             view.opponent.battle.filter((c) => c.card.civs.includes("闇")).length +
             view.opponent.graveyard.filter((c) => c.card.civs.includes("闇")).length;
-          const targetMana = oppDark >= 2 ? p.chargeUntil + 1 : p.chargeUntil;
-          const want = manaLen < targetMana || view.hand.length >= p.chargeIfHandAtLeast;
+          const baseTarget = plan?.targetMana ?? p.chargeUntil;
+          const handLimit = plan?.chargeIfHandAtLeast ?? p.chargeIfHandAtLeast;
+          const targetMana = oppDark >= 2 ? baseTarget + 1 : baseTarget;
+          const want = manaLen < targetMana || view.hand.length >= handLimit;
           if (!want) return first("skipCharge")!;
           const cands = view.hand.filter((h) => charges.some((c) => c.iid === h.iid));
-          return { type: "charge", iid: chooseCharge(view, cands).iid };
+          // If every remaining candidate is a protected key card and we already have core mana + colors, skip charging.
+          if (plan && manaLen >= Math.max(3, baseTarget - 1) && cands.every((c) => isProtectedKeep(view, c.card, plan))) {
+            const manaCivs = civsIn(view.self.mana.map((m) => m.card));
+            const civsReady = !plan.requiredCivs || plan.requiredCivs.every((civ) => manaCivs.has(civ));
+            if (civsReady) return first("skipCharge")!;
+          }
+          return { type: "charge", iid: chooseCharge(view, cands, plan).iid };
         }
 
         case "main": {
-          const card = (iid: number) => view.hand.find((h) => h.iid === iid)!.card;
+          const card = (iid: number) =>
+            view.hand.find((h) => h.iid === iid)?.card ?? view.self.mana.find((m) => m.iid === iid)!.card;
+          const oppCheatMeta = plan ? hasOpponentCheatMeta(view) : false;
+          // Play G城 (e.g. ハッスル・キャッスル) if available
+          const castles = legal.filter((a): a is Extract<Action, { type: "playCastle" }> => a.type === "playCastle");
+          if (castles.length > 0) return castles[0]!;
           // useful spells first (removal while there are targets), most valuable first
           const casts = legal
             .filter((a): a is Extract<Action, { type: "cast" }> => a.type === "cast")
             .filter((a) => {
-              const e = spellEffect(card(a.iid));
-              return !e || !pointless(view, e);
+              const c = card(a.iid);
+              const e = spellEffect(c);
+              if (e && pointless(view, e)) return false;
+              // Hold cheat-deployment spells (e.g. キユリのASMラジオ) when opponent has cheat-hate meta on board
+              if (oppCheatMeta && hasCardRole(plan, c, "cheat_engine")) return false;
+              return true;
             })
-            .sort((a, b) => cardScore(card(b.iid)) - cardScore(card(a.iid)));
+            .sort((a, b) => {
+              const ca = card(a.iid);
+              const cb = card(b.iid);
+              const earlyA = hasCardRole(plan, ca, "early") && view.turn <= (findCardRule(plan, ca)?.preferEarlyUntilTurn ?? 3) ? 1 : 0;
+              const earlyB = hasCardRole(plan, cb, "early") && view.turn <= (findCardRule(plan, cb)?.preferEarlyUntilTurn ?? 3) ? 1 : 0;
+              return earlyB - earlyA || cardScore(cb) - cardScore(ca);
+            });
           if (casts.length > 0) return casts[0]!;
           // never play a card whose own-deck milling could deck me out (「攻撃する時、自分の山札の上から13枚を墓地に置く」)
           const selfMill = (c: SimCard) =>
@@ -143,16 +247,38 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
               0,
             );
           const summons = legal
-            .filter((a): a is Extract<Action, { type: "summon" }> => a.type === "summon")
-            .filter((a) => selfMill(card(a.iid)) * p.millSafety < view.self.deckCount);
+            .filter(
+              (a): a is Extract<Action, { type: "summon" | "summonFromMana" }> =>
+                a.type === "summon" || a.type === "summonFromMana",
+            )
+            .filter((a) => selfMill(card(a.iid)) * p.millSafety < view.self.deckCount)
+            .filter((a) => {
+              if (!plan) return true;
+              const c = card(a.iid);
+              // Hold reactive meta creatures prematurely when no threat is visible
+              if (shouldHoldReactiveMeta(view, c, plan)) return false;
+              // Hold non-summon cheat-engine creatures (e.g. ピザスター) under opponent cheat-hate meta unless board is empty
+              if (oppCheatMeta && hasCardRole(plan, c, "cheat_engine") && view.self.battle.length > 0) return false;
+              return true;
+            });
           if (summons.length === 0) return first("endMain")!;
-          // the most expensive castable creature (prefer evolving for NEO/G-NEO to skip sickness & gain G-NEO armor)
-          return summons.sort(
-            (a, b) =>
-              card(b.iid).cost - card(a.iid).cost ||
-              cardScore(card(b.iid)) - cardScore(card(a.iid)) ||
-              Number(b.on !== undefined) - Number(a.on !== undefined),
-          )[0]!;
+          // Prioritize early setup cards in early turns, lock_finisher vs counter decks, otherwise highest cost / score / evolution
+          const counterThreat = plan ? opponentShowsCounterThreat(view) : false;
+          return summons.sort((a, b) => {
+            const ca = card(a.iid);
+            const cb = card(b.iid);
+            const lockA = counterThreat && hasCardRole(plan, ca, "lock_finisher") ? 1 : 0;
+            const lockB = counterThreat && hasCardRole(plan, cb, "lock_finisher") ? 1 : 0;
+            const earlyA = hasCardRole(plan, ca, "early") && view.turn <= (findCardRule(plan, ca)?.preferEarlyUntilTurn ?? 3) ? 1 : 0;
+            const earlyB = hasCardRole(plan, cb, "early") && view.turn <= (findCardRule(plan, cb)?.preferEarlyUntilTurn ?? 3) ? 1 : 0;
+            return (
+              lockB - lockA ||
+              earlyB - earlyA ||
+              cb.cost - ca.cost ||
+              cardScore(cb) - cardScore(ca) ||
+              Number(b.on !== undefined) - Number(a.on !== undefined)
+            );
+          })[0]!;
         }
 
         case "attack": {
@@ -190,13 +316,42 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
           const oppBlockers = view.opponent.battle.filter((b) => !b.tapped && has(b.card, "blocker")).length;
           const totalFaceBreaks = face.reduce((sum, a) => sum + Math.max(1, breaks(mine(a.attacker), Math.max(1, view.opponent.shieldCount))), 0);
           const hasLethal = totalFaceBreaks - oppBlockers >= view.opponent.shieldCount + 1 && face.length >= oppBlockers + 1;
-          const racing = hasLethal || view.opponent.shieldCount <= p.aggressiveAtShields;
+          // Vs counter/鬼エンド decks, hold shield attacks until we have lethal or an active lock piece on board
+          if (plan?.holdAttackVsCounter && opponentShowsCounterThreat(view) && !hasActiveLockOnBoard(view)) {
+            if (!hasLethal) return orAttack();
+          }
+          const aggressiveAt = plan?.aggressiveAtShields ?? p.aggressiveAtShields;
+          const totalShields = view.self.shieldCount + view.opponent.shieldCount;
+          const oniPush =
+            plan?.style === "oni_aggro" &&
+            (totalShields <= 7 ||
+              (view.self.shieldCount === 0 && view.hand.some((h) => h.card.abilities.some((ab) => ab.kind === "oniEndCast"))));
+          const racing = hasLethal || view.opponent.shieldCount <= aggressiveAt || oniPush;
           const safeFromCounter = (c: SimCard) => view.opponent.battle.every((t) => has(t.card, "cannotAttack") || atk(t.card) <= def(c));
           const goodFace = face
             .filter((a) => racing || (survivesBlocks(view, mine(a.attacker), "player") && safeFromCounter(mine(a.attacker))))
             .sort((a, b) => breaks(mine(b.attacker), 5) - breaks(mine(a.attacker), 5) || atk(mine(b.attacker)) - atk(mine(a.attacker)));
           if (goodFace.length > 0) return goodFace[0]!;
           return orAttack();
+        }
+
+        case "revChange": {
+          const rcs = legal.filter((a): a is Extract<Action, { type: "revChange" }> => a.type === "revChange");
+          if (rcs.length === 0) return first("noRevChange")!;
+          const card = (iid: number) => view.hand.find((h) => h.iid === iid)!.card;
+          const atkCard = view.attack?.attacker.card;
+          rcs.sort((a, b) => card(b.iid).cost - card(a.iid).cost || cardScore(card(b.iid)) - cardScore(card(a.iid)));
+          const best = rcs[0]!;
+          if (!atkCard || card(best.iid).cost >= atkCard.cost || cardScore(card(best.iid)) >= cardScore(atkCard)) return best;
+          return first("noRevChange")!;
+        }
+
+        case "battleRedirect": {
+          const reds = legal.filter((a): a is Extract<Action, { type: "redirectBattle" }> => a.type === "redirectBattle");
+          if (reds.length === 0) return first("noRedirectBattle")!;
+          const card = (iid: number) => view.self.battle.find((c) => c.iid === iid)!.card;
+          reds.sort((a, b) => def(card(b.iid)) - def(card(a.iid)));
+          return reds[0]!;
         }
 
         case "ddd": {
@@ -217,8 +372,9 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
         case "counter": {
           const counters = legal.filter((a): a is Extract<Action, { type: "useCounter" }> => a.type === "useCounter");
           if (counters.length === 0 || view.self.deckCount <= 5) return first("doneCounter")!;
-          // Always use 鬼エンド counter when defending; when attacking, use it if we have enough deck left
-          if (!view.myTurn || view.self.deckCount >= 9) return counters[0]!;
+          // Always use 鬼エンド counter when defending; when attacking, use aggressively under oni_aggro plan
+          const minAttackDeck = plan?.style === "oni_aggro" ? 6 : 9;
+          if (!view.myTurn || view.self.deckCount >= minAttackDeck) return counters[0]!;
           return first("doneCounter")!;
         }
 
@@ -238,6 +394,20 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
           // Sacrifice the cheapest other creature if it is worth less than a typical 5-cost body (score ~9+) or we're at 0 shields
           if (cardScore(card(cheapest.sacrifice)) <= 8 || view.self.shieldCount === 0) return cheapest;
           return first("noLeaveSave")!;
+        }
+
+        case "evoBase": {
+          const bases = legal.filter((a): a is Extract<Action, { type: "pickEvoBase" }> => a.type === "pickEvoBase");
+          if (bases.length === 0) return first("noEvoBase")!;
+          const bOf = (iid: number) => view.self.battle.find((c) => c.iid === iid)!;
+          // Prefer evolving onto a hyperSoulX base, otherwise the cheapest/tapped creature
+          bases.sort(
+            (a, b) =>
+              Number(has(bOf(b.on).card, "hyperSoulX")) - Number(has(bOf(a.on).card, "hyperSoulX")) ||
+              Number(bOf(b.on).tapped) - Number(bOf(a.on).tapped) ||
+              cardScore(bOf(a.on).card) - cardScore(bOf(b.on).card),
+          );
+          return bases[0]!;
         }
 
         case "block": {
@@ -289,14 +459,22 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
               return legal[0]!;
             case "optional":
               if (pr.what === "draw" && view.self.deckCount <= p.stopDrawingAtDeck) return first("no")!;
+              if (pr.what === "drawEqualHand" && view.self.deckCount <= view.hand.length + 3) return first("no")!;
+              if (pr.what === "manaEqualMana" && view.self.deckCount <= view.self.mana.length + 3) return first("no")!;
+              if (pr.what === "finalDeclaration" && view.self.deckCount <= Math.min(view.hand.length, view.self.mana.length) + 4) return first("no")!;
               return first("yes")!;
             case "mode": {
-              // the best remaining mode by its score
+              // the best remaining useful mode by its score (skip modes that do nothing on current board/graveyard)
               const a = pr.source.card.abilities.find((x) => (x.kind === "spell" || x.kind === "triggered") && !Array.isArray(x.effect));
               const e = a && (a.kind === "spell" || a.kind === "triggered") ? a.effect : null;
               const modes = legal.filter((x): x is Extract<Action, { type: "mode" }> => x.type === "mode");
               if (!e || Array.isArray(e)) return modes[0]!;
-              return modes.sort((x, y) => effectScore(e.modes[y.index]!) - effectScore(e.modes[x.index]!))[0]!;
+              const scoreMode = (idx: number) => {
+                const steps = e.modes[idx]!;
+                if (pointless(view, steps)) return -100;
+                return effectScore(steps);
+              };
+              return modes.sort((x, y) => scoreMode(y.index) - scoreMode(x.index))[0]!;
             }
             case "pick": {
               const picks = legal.filter((x): x is Extract<Action, { type: "pick" }> => x.type === "pick");

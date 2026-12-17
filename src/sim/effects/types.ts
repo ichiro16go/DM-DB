@@ -20,7 +20,7 @@ export type Trigger =
   | "oppTurnEnd";
 
 /** Condition evaluated when a triggered ability would trigger. */
-export type Condition = "oppNoTappedCreatures" | "moreShieldsThanOpp" | "noAttackThisTurn" | "oniEnd";
+export type Condition = "oppNoTappedCreatures" | "moreShieldsThanOpp" | "noAttackThisTurn" | "oniEnd" | "hasOtherRace";
 
 /** A sequence of steps, or "choose N of these modes" (modes may repeat when `repeat`). */
 export type Effect = Step[] | { chooseModes: number; repeat?: boolean; modes: Step[][] };
@@ -38,6 +38,7 @@ export interface Selector {
     minCost?: number;
     tapped?: boolean;
     civs?: Civ[]; // any of these
+    race?: string; // substring match on card.races (e.g. "ジャイアント")
     notSelf?: boolean;
     /** Match the cost of a previously selected card variable (「その捨てたカードと同じコストの…」). */
     sameCostAs?: Ref;
@@ -76,13 +77,19 @@ export type Step = (
       count: number;
       upTo?: boolean;
       to: "battle" | "hand";
-      rest: "deckBottom" | "graveyard";
+      rest: "deckBottom" | "graveyard" | "mana";
       /** Mill all `n` cards to graveyard first, then put selected card(s) from them into `to` (e.g. 百鬼の邪王門). */
       millFirst?: boolean;
     }
+  | { op: "mekraid"; as: Ref; race: string; maxCost: number }
   | { op: "toBattle"; target: Ref; tapped?: boolean }
-  | { op: "destroy" | "toHand" | "tap" | "untap" | "toMana" | "toGraveyard" | "toDeckBottom" | "toShield"; target: Ref }
-  | { op: "draw" | "manaFromDeck" | "shieldFromDeck"; n: number }
+  | { op: "toMana"; target: Ref; tapped?: boolean }
+  | { op: "destroy" | "toHand" | "tap" | "untap" | "toGraveyard" | "toDeckBottom" | "toShield"; target: Ref }
+  | { op: "draw" | "shieldFromDeck"; n: number }
+  | { op: "manaFromDeck"; n: number; tapped?: boolean }
+  | { op: "drawEqualHand" }
+  | { op: "manaEqualMana" }
+  | { op: "castSelfSpell" }
   | { op: "mill"; n: number; player?: "self" | "opponent" }
   | { op: "discard"; player: "self" | "opponent"; n: number; random: boolean }
   | { op: "battle"; target: Ref; fighter?: Ref }
