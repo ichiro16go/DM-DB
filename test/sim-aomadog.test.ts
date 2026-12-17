@@ -310,4 +310,31 @@ describe.skipIf(!hasDb)("【テスト】青魔導具 (u-cedd7da2)", () => {
     expect(["directAttack", "deckOut", "specialWin", "turnLimit", "loopLimit"]).toContain(rec.reason);
     expect(rec.turns).toBeGreaterThan(2);
   });
+
+  it("a 魔導具 S・トリガー spell can be used under a spell lock while 卍 新世壊 卍 is out (the engine agrees with the legal actions)", () => {
+    const field = loadDbCard("卍 新世壊 卍");
+    const airvo = loadDbCard("堕呪 エアヴォ");
+    const d0 = Array.from({ length: 20 }, (_, i) => vanilla(`a${i}`, ["火"], 2, 3000));
+    const d1 = [field, airvo, ...Array.from({ length: 18 }, (_, i) => vanilla(`b${i}`, ["水"], 2))];
+    const g = new Game({ decks: [d0, d1], seed: 9, first: 0, config: { deckSize: 20, shields: 2, initialHand: 3 } });
+    const s = g.state;
+    const p0 = s.players[0];
+    const p1 = s.players[1];
+    const fieldId = s.instances.find((x) => x.owner === 1 && x.card.name === "卍 新世壊 卍")!.iid;
+    const airvoId = s.instances.find((x) => x.owner === 1 && x.card.name === "堕呪 エアヴォ")!.iid;
+    const rest1 = [...p1.deck, ...p1.hand, ...p1.shields].filter((x) => x !== fieldId && x !== airvoId);
+    p1.battle = [{ iid: fieldId, tapped: false, enteredTurn: 0 }];
+    p1.shields = [airvoId, rest1[0]!];
+    p1.hand = [];
+    p1.deck = rest1.slice(1);
+    const atk = p0.deck.pop()!;
+    p0.battle = [{ iid: atk, tapped: false, enteredTurn: 0 }];
+    s.playerLocks.push({ player: 1, kind: "cannotCastSpells", expires: { turn: s.turn + 1, at: "start" } });
+    s.phase = "attack";
+    g.step({ type: "attack", attacker: atk, target: "player" });
+    g.step({ type: "breakShield", index: 0 });
+    expect(s.phase).toBe("trigger");
+    expect(legalActions(s)).toContainEqual({ type: "useTrigger", iid: airvoId });
+    expect(() => g.step({ type: "useTrigger", iid: airvoId })).not.toThrow();
+  });
 });
