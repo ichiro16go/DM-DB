@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { currentPower, isProtected, isSick } from "../../../src/sim/actions";
-import { activeCard, cardOf, isHyper, type Creature, type GameState, type ManaSlot, type PlayerId } from "../../../src/sim/state";
+import { activeCard, cardOf, isHyper, isSealed, type Creature, type GameState, type ManaSlot, type PlayerId } from "../../../src/sim/state";
 import { formatPrompt, PHASE_LABEL, shortAbilityTags, type ReplayStep, type StepDiff } from "../../../src/sim/timeline";
 import { CivBar } from "./Card";
 
@@ -49,6 +49,33 @@ function BattleCard({
   const skipUntap = state.modifiers.some((m) => m.iid === creature.iid && m.kind === "skipUntap");
   const tags = shortAbilityTags(card);
   const hl = diffClass(creature.iid, diff);
+
+  // A sealed creature is ignored by the game: no power, abilities or status, only the number of face-down seals
+  if (isSealed(creature)) {
+    const count = creature.seals!.length;
+    return (
+      <button
+        type="button"
+        className={`sim-card sim-card-battle is-sealed ${creature.tapped ? "is-tapped" : ""} ${hl}`}
+        onClick={() => onSelect(card.id)}
+        title={[
+          `封印 ${count}枚：封印がすべて外れるまで無視される（攻撃・ブロック・能力なし）`,
+          "同じ文明のコマンドが自分の場に出るたびに1枚外れる",
+          "",
+          card.name,
+          ...(card.text ?? []),
+        ].join("\n")}
+      >
+        <CivBar civs={card.civs} />
+        <div className="sim-seal-band">封印 ×{count}</div>
+        <div className="sim-card-name">{card.name}</div>
+        <div className="sim-card-tags">
+          <span className="sim-pill">無視されている</span>
+          {creature.tapped && <span className="sim-pill pill-tap">タップ</span>}
+        </div>
+      </button>
+    );
+  }
 
   return (
     <button
