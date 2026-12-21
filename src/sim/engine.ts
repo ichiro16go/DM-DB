@@ -20,6 +20,7 @@ import {
   attackTargets,
   blockersFor,
   canUseOniEndCast,
+  counterKind,
   creatureLimitReached,
   currentPower,
   dddCandidates,
@@ -93,11 +94,12 @@ export type Event =
       fromHyperspatial?: boolean;
       mugetsu?: boolean;
       invasion?: boolean;
+      ninja?: boolean;
     }
   | { t: "pandoraShift"; player: PlayerId; iid: number; mana: number[] }
   | { t: "seal"; iid: number; count: number; unseal?: boolean }
   | { t: "skipTurn"; player: PlayerId }
-  | { t: "cast"; player: PlayerId; iid: number; mana: number[]; free: boolean; reason?: "trigger" | "oniEnd" | "mlb" | "mekraid" | "effect" }
+  | { t: "cast"; player: PlayerId; iid: number; mana: number[]; free: boolean; reason?: "trigger" | "oniEnd" | "mlb" | "mekraid" | "effect" | "gyakuten" }
   | { t: "playCastle"; player: PlayerId; iid: number; mana: number[] }
   | { t: "playElement"; player: PlayerId; iid: number; mana: number[] }
   | { t: "revChange"; player: PlayerId; from: number; to: number }
@@ -135,7 +137,8 @@ export type Event =
       plus?: number;
     }
   | { t: "hyper"; iid: number }
-  | { t: "lock"; player: PlayerId; kind: "cannotCastSpells" | "attackBlockLimit" | "cannotLose" }
+  | { t: "lock"; player: PlayerId; kind: "cannotCastSpells" | "attackBlockLimit" | "cannotLose" | "cannotAttack" | "attackCancelled" }
+  | { t: "delayedPayment"; player: PlayerId; mana: number[] }
   | { t: "extraTurn"; player: PlayerId }
   | { t: "costDiscount"; player: PlayerId; amount: number; civs?: Civ[] }
   | { t: "pass"; player: PlayerId; phase: "charge" | "main" | "attack" }
@@ -214,6 +217,7 @@ export class Game {
       modifiers: [],
       playerLocks: [],
       costDiscounts: [],
+      delayedPayments: [],
       pendingSBacks: [],
       pendingLeaveSaves: [],
       pendingBattle: null,
@@ -642,6 +646,7 @@ export class Game {
     // コマンド登場による封印解除
     if (isCreature) this.unsealOnCommand(owner, card);
     this.queueTriggers(iid, "enter", undefined, undefined, summoned);
+    if (summoned && isCreature) this.onCardPlayed(owner);
     // 自分の「自分の<種族>が出た時」トリガー (クリン・ラビィ等)
     for (const mc of s.players[owner].battle) {
       if (isSealed(mc)) continue;
@@ -1033,6 +1038,11 @@ export class Game {
       }
   }
 
+  /** `p` used (実行) a card — summoned, cast, or played a G城 / field / tamaseed: the opponent's 「相手がカードを実行した時」 (ミラクルステラ). */
+  private onCardPlayed(p: PlayerId) {
+    for (const c of this.state.players[other(p)].battle) this.queueTriggers(c.iid, "oppCardPlayed");
+  }
+
   /** 「自分の他の<文明>のクリーチャーが攻撃する時」 on `p`'s other creatures (悪名き侵略 レッドアウト). */
   private queueOwnOtherAttack(p: PlayerId, attacker: number) {
     const s = this.state;
@@ -1243,6 +1253,7 @@ export class Game {
       }
       // 自分が呪文を唱えた時 (クロカミ等)
       for (const c of s.players[ctl].battle) this.queueTriggers(c.iid, "ownSpellCast");
+      this.onCardPlayed(ctl);
       // 夢幻無月の門: own 魔導具 spell cast
       if (sf && hasRace(sf.races, "魔導具")) {
         s.continuations.push({ k: "mugetsuCheck", player: ctl, trigger: "madoguPlay" });
@@ -1744,7 +1755,14 @@ export class Game {
         f.steps!.splice(
           f.pc,
           1,
-          { op: "select", as, from: { zone: "hand", owner: st.player }, count: st.n, chooser: st.player === "opponent" ? "opponent" : "self" },
+          {
+            op: "select",
+            as,
+            from: { zone: "hand", owner: st.player },
+            count: st.n,
+            chooser: st.player === "opponent" ? "opponent" : "self",
+            ...(st.abortOnDecline ? { abortIfEmpty: true } : {}),
+          },
           { op: "toGraveyard", target: as },
         );
         return "again";
@@ -1766,6 +1784,19 @@ export class Game {
         }
         if (st.plus < 0) this.checkZeroPower();
         return "done";
+      case "cancelAttack": {
+        if (s.pendingAttack) {
+          s.pendingAttack.cancelled = true;
+          this.emit({ t: "lock", player: s.active, kind: "attackCancelled" });
+        }
+        return "done";
+      }
+      case "lockAttack": {
+        const targetPlayer = st.player === "opponent" ? other(ctl) : ctl;
+        s.playerLocks.push({ player: targetPlayer, kind: "cannotAttack", expires: this.expiry(ctl, st.until) });
+        this.emit({ t: "lock", player: targetPlayer, kind: "cannotAttack" });
+        return "done";
+      }
       case "costDiscount": {
         s.costDiscounts.push({
           player: ctl,
@@ -1995,6 +2026,18 @@ export class Game {
       if (s.modifiers.some((m) => m.iid === c.iid && m.kind === "skipUntap") || has(activeCard(s, c.iid), "noUntap")) continue;
       c.tapped = false;
     }
+    // 逆転撃: 「次の自分のターンのはじめに[コスト]を支払う。支払えなければ、自分はゲームに負ける。」
+    const dues = s.delayedPayments.filter((d) => d.player === p);
+    s.delayedPayments = s.delayedPayments.filter((d) => d.player !== p);
+    for (const d of dues) {
+      const paid = planPayment(s, pl.mana, { cost: d.cost, civs: d.civs });
+      if (paid) {
+        for (const m of pl.mana) if (paid.includes(m.iid)) m.tapped = true;
+        this.emit({ t: "delayedPayment", player: p, mana: paid });
+      } else if (!s.playerLocks.some((l) => l.player === p && l.kind === "cannotLose") && !this.avoidLoss(p)) {
+        return this.finish(other(p), "unpaid");
+      }
+    }
     for (const c of pl.battle) this.queueTriggers(c.iid, "turnStart");
     for (const c of s.players[other(p)].battle) this.queueTriggers(c.iid, "oppTurnStart");
     s.continuations.push({ k: "drawStep" });
@@ -2100,7 +2143,7 @@ export class Game {
       }
       case "counterStep": {
         const dec = s.players[c.player];
-        const canCounter = dec.hand.some((iid) => canUseOniEndCast(s, c.player, iid));
+        const canCounter = dec.hand.some((iid) => counterKind(s, c.player, iid) !== null);
         if (!canCounter) return false;
         s.phase = "counter";
         s.decider = c.player;
@@ -2110,7 +2153,7 @@ export class Game {
         const pa = s.pendingAttack!;
         const attackerHere = s.players[s.active].battle.some((c) => c.iid === pa.attacker);
         const targetHere = pa.target === "player" || s.players[other(s.active)].battle.some((c) => c.iid === pa.target);
-        if (!attackerHere || !targetHere) {
+        if (!attackerHere || !targetHere || pa.cancelled) {
           this.backToAttack(); // removed by an 「攻撃する時」 ability
           return false;
         }
@@ -2150,10 +2193,13 @@ export class Game {
       case "nextTurn": {
         // B・A・D / 蛮触礼亞: destroy creatures marked for end-of-turn destruction
         const toDestroy = s.modifiers.filter((m) => m.kind === "destroyAtEndOfTurn" && m.expires.turn <= s.turn).map((m) => m.iid);
+        const toDeckBottom = s.modifiers.filter((m) => m.kind === "deckBottomAtEndOfTurn" && m.expires.turn <= s.turn).map((m) => m.iid);
         s.modifiers = s.modifiers.filter((m) => !(m.expires.at === "end" && m.expires.turn <= s.turn)); // 「このターン」 ends
         s.playerLocks = s.playerLocks.filter((l) => !(l.expires.at === "end" && l.expires.turn <= s.turn));
         s.costDiscounts = s.costDiscounts.filter((d) => !(d.expires.at === "end" && d.expires.turn <= s.turn));
         for (const iid of toDestroy) this.destroy(iid);
+        for (const iid of toDeckBottom) if (this.locate(iid)?.zone === "battle") this.move(iid, "deckBottom");
+        if (this.over) return false;
         if (s.extraTurnQueue.length > 0) {
           const nextP = s.extraTurnQueue.shift()!;
           s.inExtraTurn = true;
@@ -2386,6 +2432,7 @@ export class Game {
           this.emit({ t: "playCastle", player: p, iid: a.iid, mana });
           this.onShieldAdded(p);
           this.queueTriggers(a.iid, "enter");
+          this.onCardPlayed(p);
         } else {
           me.graveyard.push(a.iid);
           this.emit({ t: "move", iid: a.iid, to: "graveyard", reason: "effect" });
@@ -2404,6 +2451,7 @@ export class Game {
         me.hand = me.hand.filter((x) => x !== a.iid);
         const entered = this.enter(p, a.iid, undefined, { summoned: false, fromZone: "hand" });
         if (entered) this.emit({ t: "playElement", player: p, iid: a.iid, mana });
+        this.onCardPlayed(p);
         s.continuations.push({ k: "phase", phase: "main", decider: p });
         return this.pump();
       }
@@ -2495,6 +2543,8 @@ export class Game {
         };
         this.queueTriggers(a.attacker, "attack");
         this.queueOwnOtherAttack(p, a.attacker);
+        // 相手のクリーチャーが攻撃する時 (蒼斬丸)
+        for (const oc of opp.battle) this.queueTriggers(oc.iid, "oppAttack");
         s.continuations.push({ k: "afterAttack" });
         s.continuations.push({ k: "counterStep", player: other(p) });
         s.continuations.push({ k: "counterStep", player: p });
@@ -2622,9 +2672,26 @@ export class Game {
         if (s.phase !== "counter") bad("not in counter step");
         const dec = s.decider;
         const decPl = s.players[dec];
-        if (!decPl.hand.includes(a.iid) || !canUseOniEndCast(s, dec, a.iid)) bad("cannot use counter spell");
+        const kind = counterKind(s, dec, a.iid);
+        if (!kind) bad("cannot use counter spell");
         decPl.hand = decPl.hand.filter((x) => x !== a.iid);
-        if (cardOf(s, a.iid).type === "tamaseed") {
+        if (kind === "ninja") {
+          // ニンジャ・ストライク: summon for free; to the deck bottom at the end of the turn
+          s.pendingAttack!.ninjaUsed = true;
+          if (this.enter(dec, a.iid, undefined, { summoned: true, fromZone: "hand" })) {
+            this.emit({ t: "summon", player: dec, iid: a.iid, mana: [], ninja: true });
+            s.modifiers.push({ iid: a.iid, kind: "deckBottomAtEndOfTurn", expires: { turn: s.turn, at: "end" } });
+          }
+        } else if (kind === "gyakuten") {
+          // 逆転撃: cast for free now, pay at the start of the next own turn
+          s.pendingAttack!.gyakutenUsed = true;
+          const g = spellFaceOf(cardOf(s, a.iid))!.abilities.find((x) => x.kind === "gyakutenCast");
+          if (g && g.kind === "gyakutenCast") s.delayedPayments.push({ player: dec, cost: g.cost, civs: g.civs.slice() });
+          decPl.resolving.push(a.iid);
+          s.spellsCastThisTurn[dec] += 1;
+          this.emit({ t: "cast", player: dec, iid: a.iid, mana: [], free: true, reason: "gyakuten" });
+          this.queueSpell(dec, a.iid);
+        } else if (cardOf(s, a.iid).type === "tamaseed") {
           // 一王二命三眼槍の封: the tamaseed is put into the battle zone
           if (this.enter(dec, a.iid, undefined, { summoned: false, fromZone: "hand" })) this.emit({ t: "playElement", player: dec, iid: a.iid, mana: [] });
         } else {

@@ -116,6 +116,38 @@ function staticCostReduction(s: GameState, p: PlayerId, races: readonly string[]
   return total;
 }
 
+/** Active (unsealed) abilities of `kind` on `p`'s battle-zone elements. */
+function ownStatic<K extends import("./abilities.js").AbilityKind>(
+  s: GameState,
+  p: PlayerId,
+  kind: K,
+): Extract<import("./abilities.js").Ability, { kind: K }>[] {
+  const out: Extract<import("./abilities.js").Ability, { kind: K }>[] = [];
+  for (const c of s.players[p].battle) {
+    if (!isElementActive(c)) continue;
+    for (const a of activeCard(s, c.iid).abilities) if (a.kind === kind) out.push(a as Extract<import("./abilities.js").Ability, { kind: K }>);
+  }
+  return out;
+}
+
+/**
+ * 流星アーシュ: シンパシー granted to `card` in `p`'s hand — 1 less per own `per` (e.g. ドラゴン) creature.
+ * The same granted シンパシー from several sources is one ability, so it is counted once.
+ */
+function grantedSympathy(s: GameState, p: PlayerId, races: readonly string[] | undefined): number {
+  const grants = ownStatic(s, p, "grantSympathy").filter((a) => hasRace(races, a.race));
+  const pers = [...new Set(grants.map((a) => a.per))];
+  let total = 0;
+  for (const per of pers) {
+    total += s.players[p].battle.filter((c) => isCreatureOnBoard(s, c) && hasRace(activeCard(s, c.iid).races, per)).length;
+  }
+  return total;
+}
+
+/** 地封院ギャイ: `p` may tap mana as if it had every civilization when playing a card of these races. */
+export const rainbowManaFor = (s: GameState, p: PlayerId, races: readonly string[] | undefined) =>
+  ownStatic(s, p, "rainbowManaFor").some((a) => hasRace(races, a.race));
+
 /** Total ササゲール value on a battle-zone element `iid` (including 鬼タイム ササゲール when active). */
 export function sasageruValue(s: GameState, iid: number): number {
   const owner = s.instances[iid]!.owner;
@@ -185,8 +217,11 @@ export function effectiveCreaturePayment(
     if (d.civs && !d.civs.some((c) => base.civs.includes(c))) continue;
     discount += d.amount;
   }
-  if (discount <= 0) return base;
-  return { cost: Math.max(1, base.cost - discount), civs: base.civs };
+  if (s.players[p].hand.some((iid) => cardOf(s, iid) === card)) discount += grantedSympathy(s, p, card.races);
+  // 地封院ギャイ: every mana card counts as every civilization, so no civilization is required
+  const civs = rainbowManaFor(s, p, card.races) ? [] : base.civs;
+  if (discount <= 0) return { cost: base.cost, civs };
+  return { cost: Math.max(1, base.cost - discount), civs };
 }
 
 /** Spell payment for `sf` by `p` after static cost reductions and optional B・A・D・S (minimum cost 1). */
@@ -195,8 +230,9 @@ export function effectiveSpellPayment(s: GameState, p: PlayerId, sf: SimSpellFac
   if (opts?.bads) {
     for (const a of sf.abilities) if (a.kind === "bads") discount += a.amount;
   }
-  if (discount <= 0) return { cost: sf.cost, civs: sf.civs };
-  return { cost: Math.max(1, sf.cost - discount), civs: sf.civs };
+  const civs = rainbowManaFor(s, p, sf.races) ? [] : sf.civs;
+  if (discount <= 0) return { cost: sf.cost, civs };
+  return { cost: Math.max(1, sf.cost - discount), civs };
 }
 
 /** Payment for playing a G城 / field / tamaseed `card` by `p`. */
@@ -390,6 +426,8 @@ export function effectiveHas(s: GameState, iid: number, kw: GrantedKeyword): boo
       }
     }
   }
+  // 熊田すず: 自分の生徒会組すべてに「スレイヤー」を与える
+  if (ownStatic(s, owner, "auraGrant").some((a) => a.grants.includes(kw) && a.races.some((r) => hasRace(card.races, r)))) return true;
   if (s.players[owner].shields.length === 0) {
     for (const a of card.abilities) {
       if (a.kind === "rev0Static" && a.grants?.includes(kw)) return true;
@@ -451,6 +489,30 @@ export function canUseOniEndCast(s: GameState, p: PlayerId, iid: number): boolea
   if (!ab || ab.kind !== "oniEndCast") return false;
   const mana = s.players[p].mana;
   return ab.requiredManaCivs.every((civ) => mana.some((m) => cardOf(s, m.iid).civs.includes(civ)));
+}
+
+export type CounterKind = "oniEnd" | "gyakuten" | "ninja";
+
+/**
+ * How `p` may use hand card `iid` in the counter step of the current attack (it must have been in hand at the declaration):
+ *   - oniEnd: 鬼エンド casting (百鬼の邪王門 等), either player
+ *   - gyakuten: 逆転撃 — the defender, when the attack targets the player, once per attack
+ *   - ninja: ニンジャ・ストライク — the defender with enough mana (and the civilizations for ウラ), once per attack
+ */
+export function counterKind(s: GameState, p: PlayerId, iid: number): CounterKind | null {
+  const pa = s.pendingAttack;
+  if (!pa || pa.cancelled || !pa.handAtDeclare[p].includes(iid) || !s.players[p].hand.includes(iid)) return null;
+  if (canUseOniEndCast(s, p, iid)) return "oniEnd";
+  if (p === s.active) return null;
+  const card = cardOf(s, iid);
+  const sf = spellFaceOf(card);
+  if (!pa.gyakutenUsed && pa.target === "player" && sf && sf.abilities.some((a) => a.kind === "gyakutenCast") && !spellsLocked(s, p, sf)) return "gyakuten";
+  const ns = card.type === "creature" ? card.abilities.find((a) => a.kind === "ninjaStrike") : undefined;
+  if (!pa.ninjaUsed && ns && ns.kind === "ninjaStrike" && !creatureLimitReached(s, p)) {
+    const mana = s.players[p].mana;
+    if (mana.length >= ns.mana && ns.civs.every((civ) => mana.some((m) => cardOf(s, m.iid).civs.includes(civ)))) return "ninja";
+  }
+  return null;
 }
 
 /** Cards in `p`'s hand that can S・バック by discarding `shieldIid` (deduplicated by card id). */
@@ -584,6 +646,8 @@ export function attackTargets(s: GameState, c: Creature): ("player" | number)[] 
   if (lacksCards(card, c)) return [];
   const ignoreLock = s.players[s.active].battle.some((b) => isElementActive(b) && has(activeCard(s, b.iid), "ignoreCannotAttack"));
   if (c.tapped || cannotAttackAny(card) || (!ignoreLock && hasMod(s, c.iid, "cannotAttack"))) return [];
+  // ミラクルステラ: 「このターン、相手のクリーチャーは攻撃できない」 (a lock from the opponent's card)
+  if (!ignoreLock && s.playerLocks.some((l) => l.player === s.active && l.kind === "cannotAttack")) return [];
   // ～進封せし大悪魔～: 相手のクリーチャーは出たターン、攻撃できない
   if (
     !ignoreLock &&
@@ -591,6 +655,13 @@ export function attackTargets(s: GameState, c: Creature): ("player" | number)[] 
     s.players[other(s.active)].battle.some((b) => isElementActive(b) && has(activeCard(s, b.iid), "oppCannotAttackEnteredTurn"))
   ) {
     return [];
+  }
+  // 流星アーシュ: ドラゴンではないクリーチャーは、出たターンに攻撃できない (both players; own source is not ignored)
+  if (c.enteredTurn === s.turn) {
+    const locks = ([s.active, other(s.active)] as PlayerId[]).flatMap((p) =>
+      p !== s.active && ignoreLock ? [] : ownStatic(s, p, "enteredCannotAttackUnlessRace"),
+    );
+    if (locks.some((a) => !hasRace(card.races, a.race))) return [];
   }
   const sick = isSick(s, c);
   const condSa = card.abilities.some((a) => {
@@ -810,7 +881,7 @@ export function legalActions(s: GameState): Action[] {
       const declaredHand = s.pendingAttack?.handAtDeclare[s.decider] ?? [];
       const out: Action[] = [];
       for (const iid of sameCardOnce(dec.hand.filter((x) => declaredHand.includes(x)))) {
-        if (canUseOniEndCast(s, s.decider, iid)) out.push({ type: "useCounter", iid });
+        if (counterKind(s, s.decider, iid)) out.push({ type: "useCounter", iid });
       }
       out.push({ type: "doneCounter" });
       return out;

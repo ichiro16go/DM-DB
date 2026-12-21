@@ -399,7 +399,23 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
         }
 
         case "counter": {
-          const counters = legal.filter((a): a is Extract<Action, { type: "useCounter" }> => a.type === "useCounter");
+          const handCardOf = (iid: number) => view.hand.find((h) => h.iid === iid)?.card;
+          const gyakutenOf = (iid: number) => {
+            const c = handCardOf(iid);
+            const ab = (c?.spellFace ?? c)?.abilities.find((x) => x.kind === "gyakutenCast");
+            return ab && ab.kind === "gyakutenCast" ? ab : null;
+          };
+          const counters = legal
+            .filter((a): a is Extract<Action, { type: "useCounter" }> => a.type === "useCounter")
+            // 逆転撃: only when the cost can be paid at the start of the next own turn (all mana untaps then)
+            .filter((a) => {
+              const g = gyakutenOf(a.iid);
+              if (!g) return true;
+              const mana = view.self.mana;
+              return mana.length >= g.cost && g.civs.every((civ) => mana.some((m) => m.card.civs.includes(civ)));
+            })
+            // ニンジャ・ストライク (a free blocker) before 逆転撃
+            .sort((a, b) => Number(gyakutenOf(a.iid) !== null) - Number(gyakutenOf(b.iid) !== null));
           if (counters.length === 0 || view.self.deckCount <= 5) return first("doneCounter")!;
           // Always use 鬼エンド counter when defending; when attacking, use aggressively under oni_aggro plan
           const minAttackDeck = plan?.style === "oni_aggro" ? 6 : 9;

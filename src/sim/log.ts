@@ -16,6 +16,7 @@ export const END_REASON_LABEL = {
   specialWin: "特殊勝利",
   turnLimit: "上限ターン数",
   loopLimit: "能力の連鎖が上限",
+  unpaid: "逆転撃の支払い不能",
 } as const;
 const REASON = END_REASON_LABEL;
 const MOVE_TO = {
@@ -85,6 +86,8 @@ export function createEventFormatter() {
         const c = cardOf(s, e.iid);
         const prefix = e.ddd
           ? "  D・D・D "
+          : e.ninja
+            ? "  ニンジャ・ストライク "
           : e.invasion
             ? "  侵略 "
             : e.fromMana
@@ -140,7 +143,7 @@ export function createEventFormatter() {
         const spellCivs = civLabel(sf ? sf.civs : c.civs);
         const spellCost = sf ? sf.cost : c.cost;
         const freeLabel =
-          e.reason === "oniEnd" ? "鬼エンド" : e.reason === "mlb" ? "メガ・ラスト・バースト" : e.reason === "mekraid" ? "メクレイド" : "S・トリガー";
+          e.reason === "oniEnd" ? "鬼エンド" : e.reason === "gyakuten" ? "逆転撃" : e.reason === "mlb" ? "メガ・ラスト・バースト" : e.reason === "mekraid" ? "メクレイド" : "S・トリガー";
         return [
           e.free
             ? `    ${who(e.player)} が ${spellName} を唱える（${freeLabel}、コストなし）`
@@ -186,9 +189,19 @@ export function createEventFormatter() {
       case "lock":
         return [
           `      ${who(e.player)} は${
-            e.kind === "cannotCastSpells" ? "呪文を唱えられない" : e.kind === "attackBlockLimit" ? "攻撃・ブロック回数制限" : "ゲームに負けない"
+            e.kind === "cannotCastSpells"
+              ? "呪文を唱えられない"
+              : e.kind === "attackBlockLimit"
+                ? "攻撃・ブロック回数制限"
+                : e.kind === "cannotAttack"
+                  ? "このターン攻撃できない"
+                  : e.kind === "attackCancelled"
+                    ? "の攻撃は中止された"
+                    : "ゲームに負けない"
           }`,
         ];
+      case "delayedPayment":
+        return [`  逆転撃の支払い ← マナ ${manaLabel(s, e.mana)} をタップ（${who(e.player)}）`];
       case "extraTurn":
         return [`      ${who(e.player)} の追加ターンを獲得！`];
       case "costDiscount":

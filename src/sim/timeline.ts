@@ -561,6 +561,18 @@ function shortTag(a: Ability): string | null {
       return `革命0`;
     case "rev0FreeSummon":
       return `革命0召喚`;
+    case "grantSympathy":
+      return `シンパシー付与`;
+    case "enteredCannotAttackUnlessRace":
+      return `${a.race}以外召喚酔い`;
+    case "auraGrant":
+      return `${a.races.join("/")}付与`;
+    case "rainbowManaFor":
+      return `全文明マナ`;
+    case "gyakutenCast":
+      return `逆転撃`;
+    case "ninjaStrike":
+      return `NS${a.mana}`;
     case "noUntap":
       return `アンタップしない`;
     case "sinkalize":

@@ -27,7 +27,11 @@ export type Trigger =
   | "turnStart"
   | "turnEnd"
   | "oppTurnStart"
-  | "oppTurnEnd";
+  | "oppTurnEnd"
+  /** 相手のクリーチャーが攻撃する時 (蒼斬丸) */
+  | "oppAttack"
+  /** 相手がカードを実行した時 (召喚・詠唱・G城/タマシード等の使用。ミラクルステラ) */
+  | "oppCardPlayed";
 
 /** Condition evaluated when a triggered ability would trigger. */
 export type Condition =
@@ -172,6 +176,10 @@ export type Step = (
   | { op: "lockSpells"; player: "opponent" | "self"; until: Until }
   | { op: "lockAttackBlock"; player: "opponent" | "self"; max: number; until: Until }
   | { op: "costDiscount"; amount: number; civs?: Civ[]; until: Until; once: true }
+  /** 攻撃を中止する (蒼斬丸) */
+  | { op: "cancelAttack" }
+  /** 「このターン、相手のクリーチャーは攻撃できない」 (player-level: creatures that enter later are included) */
+  | { op: "lockAttack"; player: "opponent" | "self"; until: Until }
 ) & {
   /** ask the controller first (「〜してもよい」) */
   optional?: boolean;

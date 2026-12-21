@@ -202,7 +202,28 @@ export type Ability =
   /** 革命0: 自盾0なら常在パワー+＆キーワード付与 (カツキング) */
   | { kind: "rev0Static"; power?: number; grants?: GrantedKeyword[] }
   /** 革命0: シールドから手札に加えた時、自盾0ならコストを支払わずに召喚 (ライバック) */
-  | { kind: "rev0FreeSummon" };
+  | { kind: "rev0FreeSummon" }
+  /**
+   * 流星アーシュ: 自分の手札にある<race>カードすべてに「シンパシー：自分の<per>」を与える
+   * (実行コストを自分の<per>1つにつき1少なくする。0以下にはならない)
+   */
+  | { kind: "grantSympathy"; race: string; per: string }
+  /** 流星アーシュ: <race>ではないクリーチャーは、出たターンに攻撃できない (敵味方すべて) */
+  | { kind: "enteredCannotAttackUnlessRace"; race: string }
+  /** 熊田すず: 自分の<race>すべてに<grants>を与える */
+  | { kind: "auraGrant"; races: string[]; grants: GrantedKeyword[] }
+  /** 地封院ギャイ: 自分の<race>カードを実行する時、マナゾーンのカードをすべての文明を持つかのようにタップしてもよい */
+  | { kind: "rainbowManaFor"; race: string }
+  /**
+   * 逆転撃 [cost]: when a creature attacks this spell's owner, may cast it from hand for free (once per attack);
+   * then pay {cost, civs} at the start of the owner's next turn, or lose the game
+   */
+  | { kind: "gyakutenCast"; cost: number; civs: Civ[] }
+  /**
+   * ニンジャ・ストライク N / ウラ・ニンジャ・ストライク N（文明）: when an opponent's creature attacks, with N+ mana
+   * (and those civilizations in mana for ウラ), may summon this シノビ for free (once per attack); it goes to the deck bottom at the end of the turn
+   */
+  | { kind: "ninjaStrike"; mana: number; civs: Civ[] };
 
 export type AbilityKind = Ability["kind"];
 
@@ -597,6 +618,31 @@ export const ABILITY_TABLE: Rule[] = [
     re: /^革命0\s*[:：]\s*このクリーチャーを自分のシールドゾーンから手札に加えた時、自分のシールドが1つもなければ、このクリーチャーを自分の手札からコストを支払わずに召喚してもよい。$/,
     make: () => ({ kind: "rev0FreeSummon" }),
   },
+  {
+    re: /^自分の手札にある(.+?)カードすべてに「シンパシー\s*[:：]\s*自分の(.+?)」を与える。$/,
+    make: (m) => ({ kind: "grantSympathy", race: m[1]!.trim(), per: m[2]!.trim() }),
+  },
+  {
+    re: /^(.+?)ではないクリーチャーは、出たターンに攻撃できない。$/,
+    make: (m) => ({ kind: "enteredCannotAttackUnlessRace", race: m[1]!.trim() }),
+  },
+  {
+    re: /^自分の(.+?)すべてに「(スレイヤー|ブロッカー)」を与える。$/,
+    make: (m) => ({ kind: "auraGrant", races: [m[1]!.trim()], grants: [m[2] === "スレイヤー" ? "slayer" : "blocker"] }),
+  },
+  {
+    re: /^自分の(.+?)カードを実行する時、自分のマナゾーンにあるカードをすべての文明を持つかのようにタップしてもよい。$/,
+    make: (m) => ({ kind: "rainbowManaFor", race: m[1]!.trim() }),
+  },
+  {
+    re: /^逆転撃\s*\[([lwdfn]+\d+)\]\s*[:：]\s*クリーチャーが自分を攻撃する時、その攻撃中に「逆転撃」を使っていなければ、この呪文を自分の手札からコストを支払わずに唱えてもよい。そうしたら、次の自分のターンのはじめに\s*\[\1\]\s*を支払う。支払えなければ、自分はゲームに負ける。$/i,
+    make: (m) => {
+      const p = parseDddCode(m[1]!)!;
+      return { kind: "gyakutenCast", cost: p.cost, civs: p.civs };
+    },
+  },
+  // ニンジャ・ストライク without a civilization requirement (ウラ・… is read from the raw line in parseCardText: its civilizations are in parentheses)
+  { re: /^ニンジャ・ストライク\s*(\d+)$/, make: (m) => ({ kind: "ninjaStrike", mana: Number(m[1]), civs: [] }) },
 ];
 
 /** NFKC, drop reminder text in parentheses (nested too) and marks like {NW}; trim. */
@@ -685,6 +731,8 @@ export const TRIGGER_LABEL: Record<Trigger, string> = {
   turnEnd: "ターンの終わり",
   oppTurnStart: "相手のターンのはじめ",
   oppTurnEnd: "相手のターンの終わり",
+  oppAttack: "相手が攻撃する時",
+  oppCardPlayed: "相手がカードを実行した時",
 };
 
 /** Short Japanese label for logs: "W・ブレイカー/ブロッカー". */
@@ -862,6 +910,18 @@ export function abilityLabel(a: Ability): string {
       return "革命0(強化)";
     case "rev0FreeSummon":
       return "革命0(タダ召喚)";
+    case "grantSympathy":
+      return `${a.race}にシンパシー(${a.per})付与`;
+    case "enteredCannotAttackUnlessRace":
+      return `${a.race}以外は出たターン攻撃不可`;
+    case "auraGrant":
+      return `${a.races.join("/")}に${a.grants.map((g) => (g === "slayer" ? "スレイヤー" : g === "blocker" ? "ブロッカー" : g)).join("/")}付与`;
+    case "rainbowManaFor":
+      return `${a.race}は全文明マナ`;
+    case "gyakutenCast":
+      return `逆転撃(${a.civs.join("")}${a.cost})`;
+    case "ninjaStrike":
+      return `ニンジャ・ストライク${a.mana}${a.civs.length ? `(${a.civs.join("/")})` : ""}`;
   }
 }
 
