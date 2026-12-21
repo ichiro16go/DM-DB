@@ -11,6 +11,7 @@ import { PLAN_ANACOLOR_SEITOKAI, resolveDeckPlan } from "../src/sim/plan.js";
 import { Rng } from "../src/sim/rng.js";
 import { observe } from "../src/sim/view.js";
 import { cardCount, type GameState } from "../src/sim/state.js";
+import { describeCurrentResolution, formatAction } from "../src/sim/timeline.js";
 
 const hasDb = existsSync(DEFAULT_DB_PATH);
 
@@ -229,6 +230,9 @@ describe.skipIf(!hasDb)("アナカラー生徒会 (u-a6370880)", () => {
     g.step({ type: "attack", attacker: atk, target: "player" });
     expect(s.phase).toBe("counter");
     expect(s.decider).toBe(0);
+    // shown as 逆転撃, not 鬼エンド
+    expect(legalActions(s).map((a) => formatAction(s, a))).toEqual(["逆転撃 《深淵の逆転撃》", "逆転撃を使わない"]);
+    expect(describeCurrentResolution(s)!.title).toMatch(/の攻撃時：逆転撃$/);
     g.step({ type: "useCounter", iid: hand[0]! });
     resolveAll(g, s);
     expect(s.players[1].graveyard).toContain(atk);
