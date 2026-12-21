@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_DB_PATH } from "../src/lib/raw.js";
 import { CardResolver } from "../src/meta/decklist.js";
 import { openDb, SearchEngine } from "../src/search/engine.js";
-import { blockersFor, effectiveCreaturePayment, effectiveSpellPayment, legalActions } from "../src/sim/actions.js";
+import { attackTargets, blockersFor, currentPower, effectiveSpellPayment, effectiveCreaturePayment, isProtected, legalActions } from "../src/sim/actions.js";
 import { greedyAgent } from "../src/sim/agents/greedy.js";
 import { fromCardItem, type Civ, type SimCard } from "../src/sim/cards.js";
 import { Game } from "../src/sim/engine.js";
@@ -568,6 +568,108 @@ describe.skipIf(!hasDb)("青緑ジャイアント simulator support", () => {
     expect(evolved).toBeTruthy();
     expect(evolved!.under).toEqual([dIid]);
     expect(cardCount(p0)).toBe(40);
+  });
+
+  it("轟速 ザ・ドック: 手札からの革命チェンジには反応せず、手札以外からの登場には反応する", () => {
+    const akane = loadDbCard("チアスペース アカネ");
+    const gol = loadDbCard("超重竜 ゴルファンタジスタ");
+    const dock = loadDbCard("轟速 ザ・ドック");
+    const natV = vanilla("n", ["自然"], 3, 2000, ["ジャイアント"]);
+    const g = new Game({ decks: [makeDeck([akane, gol], natV), makeDeck([dock], natV)], seed: 15, first: 0 });
+    const s = g.state;
+    const p0 = s.players[0];
+    const p1 = s.players[1];
+
+    const aIid = s.instances.find((x) => x.owner === 0 && x.card.name === akane.name)!.iid;
+    const gIid = s.instances.find((x) => x.owner === 0 && x.card.name === gol.name)!.iid;
+    const dockIid = s.instances.find((x) => x.owner === 1 && x.card.name === dock.name)!.iid;
+    for (const iid of [aIid, gIid]) {
+      p0.deck = p0.deck.filter((x) => x !== iid);
+      p0.hand = p0.hand.filter((x) => x !== iid);
+      p0.shields = p0.shields.filter((x) => x !== iid);
+    }
+    p1.deck = p1.deck.filter((x) => x !== dockIid);
+    p1.hand = p1.hand.filter((x) => x !== dockIid);
+    p1.shields = p1.shields.filter((x) => x !== dockIid);
+
+    p0.battle.push({ iid: aIid, tapped: false, enteredTurn: 0 });
+    p0.hand.push(gIid);
+    p1.battle.push({ iid: dockIid, tapped: false, enteredTurn: 0 });
+    s.phase = "attack";
+
+    g.step({ type: "attack", attacker: aIid, target: "player" });
+    expect(s.phase).toBe("revChange");
+    g.step({ type: "revChange", iid: gIid });
+    // 革命チェンジは手札からの登場なので、ザ・ドックの「手札以外から出た時」は誘発しない
+    expect(s.queue.some((q) => q.source === dockIid)).toBe(false);
+    expect(s.exec?.ability.source === dockIid).toBe(false);
+    // ゴルファンタジスタは破壊されずにバトルゾーンに残る
+    expect(p0.battle.some((c) => c.iid === gIid)).toBe(true);
+  });
+
+  it("進化クリーチャーは進化元のジャストダイバー保護や継続的効果を引き継ぎ、進化元のSA/MF能力自体は引き継がない", () => {
+    const lake = loadDbCard("五番龍 レイクポーチャー ParZero");
+    const ichion = loadDbCard("一音の妖精");
+    const dagura = loadDbCard("轟腕のR ダグラジャパニカン");
+    const natV = vanilla("n", ["水", "光", "自然"], 3, 2000);
+    const g = new Game({ decks: [makeDeck([lake, ichion, ichion, dagura], natV), makeDeck([], natV)], seed: 16, first: 0 });
+    const s = g.state;
+    const p0 = s.players[0];
+    const p1 = s.players[1];
+
+    const lakeIid = s.instances.find((x) => x.owner === 0 && x.card.name === lake.name)!.iid;
+    const ichionIid = s.instances.find((x) => x.owner === 0 && x.card.name === ichion.name)!.iid;
+    const daguraIid = s.instances.find((x) => x.owner === 0 && x.card.name === dagura.name)!.iid;
+    for (const iid of [lakeIid, ichionIid, daguraIid]) {
+      p0.deck = p0.deck.filter((x) => x !== iid);
+      p0.hand = p0.hand.filter((x) => x !== iid);
+      p0.shields = p0.shields.filter((x) => x !== iid);
+    }
+
+    // 1. ジャストダイバー有効中 & パワー+2000修正中のレイクポーチャーの上に一音の妖精をNEO進化
+    p0.battle.push({ iid: lakeIid, tapped: true, enteredTurn: s.turn, protectedUntilTurn: s.turn + 2 });
+    s.modifiers.push({ iid: lakeIid, kind: "power", plus: 2000, expires: { turn: s.turn + 1, at: "end" } });
+    p0.mana = p0.deck.splice(0, 5).map((iid) => ({ iid, tapped: false }));
+    p0.hand.push(ichionIid);
+    s.phase = "main";
+
+    const evoSummon = legalActions(s).find((a) => a.type === "summon" && a.iid === ichionIid && a.on === lakeIid);
+    expect(evoSummon).toBeTruthy();
+    g.step(evoSummon!);
+
+    const evolved = p0.battle.find((c) => c.iid === ichionIid)!;
+    expect(evolved).toBeTruthy();
+    expect(evolved.under).toEqual([lakeIid]);
+    // ジャストダイバーの保護期間とパワー修正が引き継がれている
+    expect(isProtected(s, evolved)).toBe(true);
+    expect(currentPower(s, ichionIid, false)).toBe(ichion.power + 2000);
+    // 次の相手ターンに、タップ状態の進化後一音の妖精はジャストダイバー保護で攻撃対象にならない
+    const oppAtk = p1.deck.pop()!;
+    p1.battle.push({ iid: oppAtk, tapped: false, enteredTurn: 0 });
+    s.turn += 1;
+    s.active = 1;
+    s.decider = 1;
+    s.phase = "attack";
+    expect(attackTargets(s, p1.battle.find((c) => c.iid === oppAtk)!)).not.toContain(ichionIid);
+
+    // 2. 進化元（ハイパーモードのダグラジャパニカン＝マッハファイター持ち）の能力自体は進化先に引き継がれない
+    s.turn += 1;
+    s.active = 0;
+    s.decider = 0;
+    s.phase = "main";
+    const ichion2 = s.instances.find((x) => x.owner === 0 && x.card.name === ichion.name && x.iid !== ichionIid)!.iid;
+    p0.deck = p0.deck.filter((x) => x !== ichion2);
+    p0.hand = p0.hand.filter((x) => x !== ichion2);
+    p0.shields = p0.shields.filter((x) => x !== ichion2);
+    p0.battle.push({ iid: daguraIid, tapped: false, enteredTurn: s.turn, hyperUntilTurn: s.turn + 2 });
+    p0.mana.forEach((m) => (m.tapped = false));
+    p0.hand.push(ichion2);
+    const evo2 = legalActions(s).find((a) => a.type === "summon" && a.iid === ichion2 && a.on === daguraIid);
+    expect(evo2).toBeTruthy();
+    g.step(evo2!);
+    // 相手のアンタップクリーチャーは攻撃対象にならない（マッハファイター能力は引き継がれない）
+    s.phase = "attack";
+    expect(attackTargets(s, p0.battle.find((c) => c.iid === ichion2)!)).not.toContain(oppAtk);
   });
 
   it("plays 10 full AI vs AI games with 青緑ジャイアント mirror without errors or card loss", { timeout: 15000 }, () => {

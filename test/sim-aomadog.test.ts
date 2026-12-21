@@ -116,10 +116,13 @@ describe.skipIf(!hasDb)("【テスト】青魔導具 (u-cedd7da2)", () => {
     expect(spellsLocked(s, 0, zomen)).toBe(false);
     expect(spellsLocked(s, 0, garyu)).toBe(false);
 
-    // Cast 4x ゾメンザン → each goes under 卍 新世壊 卍 and draws 1
+    // Cast 4x ゾメンザン → prompts fieldUnder each time; tucking under 卍 新世壊 卍 draws 1
     const handBefore = p0.hand.length;
     for (const zid of zIds) {
       g.step({ type: "cast", iid: zid });
+      expect(g.state.phase).toBe("fieldUnder");
+      expect(legalActions(g.state)).toEqual([{ type: "fieldUnder", field: shId }, { type: "noFieldUnder" }]);
+      g.step({ type: "fieldUnder", field: shId });
       if (g.state.phase === "mugetsu") g.step({ type: "doneMugetsu" });
     }
     expect(p0.battle.find((c) => c.iid === shId)!.under?.length).toBe(4);
@@ -153,6 +156,103 @@ describe.skipIf(!hasDb)("【テスト】青魔導具 (u-cedd7da2)", () => {
     expect(s.inExtraTurn).toBe(true);
     expect(p0.battle.some((c) => c.iid === garuId)).toBe(true);
     expect(cardCount(p0)).toBe(20);
+  });
+
+  it("卍 新世壊 卍: 魔導具呪文を唱えた後、どの新世壊の下に置くか・あるいは墓地に置くかを選択できる", () => {
+    const shinseka = loadDbCard("卍 新世壊 卍");
+    const zomen = loadDbCard("堕呪 ゾメンザン");
+    const d0 = [shinseka, shinseka, zomen, zomen, ...Array.from({ length: 16 }, (_, i) => vanilla(`w${i}`, ["水"], 2))];
+    const d1 = Array.from({ length: 20 }, (_, i) => vanilla(`o${i}`, ["水"], 2));
+    const g = new Game({ decks: [d0, d1], seed: 10, first: 0, config: { deckSize: 20, shields: 2, initialHand: 3 } });
+    const s = g.state;
+    const p0 = s.players[0];
+    const [sh1, sh2] = s.instances.filter((x) => x.owner === 0 && x.card.name === "卍 新世壊 卍").map((x) => x.iid) as [number, number];
+    const [z1, z2] = s.instances.filter((x) => x.owner === 0 && x.card.name === "堕呪 ゾメンザン").map((x) => x.iid) as [number, number];
+    const used = new Set([sh1, sh2, z1, z2]);
+    const rest = [...p0.deck, ...p0.hand, ...p0.shields].filter((id) => !used.has(id));
+    p0.battle = [
+      { iid: sh1, tapped: false, enteredTurn: 0 },
+      { iid: sh2, tapped: false, enteredTurn: 0 },
+    ];
+    p0.hand = [z1, z2];
+    p0.mana = rest.slice(0, 4).map((iid) => ({ iid, tapped: false }));
+    p0.shields = rest.slice(4, 6);
+    p0.deck = rest.slice(6);
+    p0.graveyard = [];
+    s.phase = "main";
+
+    // 1枚目: 2枚目の新世壊 (sh2) の下に置く → sh2 の下が1枚になり、1ドロー
+    const handBefore1 = p0.hand.length;
+    g.step({ type: "cast", iid: z1 });
+    expect(s.phase).toBe("fieldUnder");
+    expect(legalActions(s)).toEqual([{ type: "fieldUnder", field: sh1 }, { type: "fieldUnder", field: sh2 }, { type: "noFieldUnder" }]);
+    g.step({ type: "fieldUnder", field: sh2 });
+    expect(p0.battle.find((c) => c.iid === sh1)!.under ?? []).toEqual([]);
+    expect(p0.battle.find((c) => c.iid === sh2)!.under).toEqual([z1]);
+    expect(p0.hand.length).toBe(handBefore1); // -1 cast +1 draw
+
+    // 2枚目: 下に置かず墓地に置く → 墓地に行き、ドローしない
+    const handBefore2 = p0.hand.length;
+    g.step({ type: "cast", iid: z2 });
+    expect(s.phase).toBe("fieldUnder");
+    g.step({ type: "noFieldUnder" });
+    expect(p0.graveyard).toContain(z2);
+    expect(p0.battle.find((c) => c.iid === sh2)!.under).toEqual([z1]);
+    expect(p0.hand.length).toBe(handBefore2 - 1); // no draw
+    expect(cardCount(p0)).toBe(20);
+  });
+
+  it("堕呪 エアヴォ（カード指定除去）: 新世壊の下のカードや相手の進化元を選べる／新世壊自体をバウンスすると下敷きは全て墓地へ行く", () => {
+    const shinseka = loadDbCard("卍 新世壊 卍");
+    const aervo = loadDbCard("堕呪 エアヴォ");
+    const zomen = loadDbCard("堕呪 ゾメンザン");
+    const d0 = [shinseka, aervo, aervo, zomen, zomen, ...Array.from({ length: 15 }, (_, i) => vanilla(`w${i}`, ["水"], 2))];
+    const d1 = Array.from({ length: 20 }, (_, i) => vanilla(`o${i}`, ["水"], 3));
+    const g = new Game({ decks: [d0, d1], seed: 11, first: 0, config: { deckSize: 20, shields: 2, initialHand: 3 } });
+    const s = g.state;
+    const p0 = s.players[0];
+    const p1 = s.players[1];
+
+    const shId = s.instances.find((x) => x.owner === 0 && x.card.name === "卍 新世壊 卍")!.iid;
+    const [a1, a2] = s.instances.filter((x) => x.owner === 0 && x.card.name === "堕呪 エアヴォ").map((x) => x.iid) as [number, number];
+    const [z1, z2] = s.instances.filter((x) => x.owner === 0 && x.card.name === "堕呪 ゾメンザン").map((x) => x.iid) as [number, number];
+    const used = new Set([shId, a1, a2, z1, z2]);
+    const rest0 = [...p0.deck, ...p0.hand, ...p0.shields].filter((id) => !used.has(id));
+    p0.battle = [{ iid: shId, tapped: false, enteredTurn: 0, under: [z1, z2] }];
+    p0.hand = [a1, a2];
+    p0.mana = rest0.slice(0, 8).map((iid) => ({ iid, tapped: false }));
+    p0.shields = rest0.slice(8, 10);
+    p0.deck = rest0.slice(10);
+    p0.graveyard = [];
+
+    // 相手側に進化元つきのクリーチャーを置く
+    const [oppTop, oppBase] = p1.deck.splice(0, 2) as [number, number];
+    p1.battle = [{ iid: oppTop, tapped: false, enteredTurn: 0, under: [oppBase] }];
+    s.phase = "main";
+
+    // 1発目のエアヴォ: 新世壊の下(z1, z2)も相手の進化元(oppBase)も候補に入る！
+    g.step({ type: "cast", iid: a1 });
+    expect(s.phase).toBe("effect");
+    expect(s.prompt?.type).toBe("pick");
+    const cands = legalActions(s).filter((a) => a.type === "pick").map((a) => a.iid);
+    expect(cands).toEqual(expect.arrayContaining([shId, z1, z2, oppTop, oppBase]));
+
+    // 相手の進化元(oppBase)を選んで手札に戻す → 進化元だけ相手の手札に戻り、oppTopは場に残る
+    g.step({ type: "pick", iid: oppBase });
+    if (g.state.phase === "fieldUnder") g.step({ type: "noFieldUnder" });
+    expect(p1.hand).toContain(oppBase);
+    expect(p1.battle.find((c) => c.iid === oppTop)?.under).toBeUndefined();
+
+    // 2発目のエアヴォ: 自分の新世壊(shId)自体を手札に戻す → 新世壊は手札に戻るが、下の z1, z2 はすべて墓地へ行く！
+    g.step({ type: "cast", iid: a2 });
+    expect(s.phase).toBe("effect");
+    g.step({ type: "pick", iid: shId });
+    expect(p0.hand).toContain(shId);
+    expect(p0.hand).not.toContain(z1);
+    expect(p0.hand).not.toContain(z2);
+    expect(p0.graveyard).toEqual(expect.arrayContaining([z1, z2]));
+    expect(cardCount(p0)).toBe(20);
+    expect(cardCount(p1)).toBe(20);
   });
 
   it("ガル・ラガンザーク: 夢幻無月の門 summons from hand/graveyard, untargetable by opponent spells, replaces opp non-summon to graveyard", () => {

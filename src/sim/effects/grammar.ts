@@ -217,7 +217,12 @@ function readSelector(s: string): { sel: Selector; rest: string } | null {
   if (civs.length) filter.civs = civs;
   const owner = forcedOwner ?? (m[1] === "自分" ? "self" : m[1] === "相手" ? "opponent" : "any");
   return {
-    sel: { zone: "battle", owner, filter: { ...(noun === "クリーチャー" ? { type: "creature" as const } : {}), ...filter } },
+    sel: {
+      zone: "battle",
+      owner,
+      ...(noun === "カード" ? { includeUnder: true } : {}),
+      filter: { ...(noun === "クリーチャー" ? { type: "creature" as const } : {}), ...filter },
+    },
     rest: body.slice(m[0].length),
   };
 }

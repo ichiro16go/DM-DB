@@ -49,6 +49,8 @@ export type Action =
   | { type: "noLeaveSave" }
   | { type: "pickEvoBase"; on: number }
   | { type: "noEvoBase" }
+  | { type: "fieldUnder"; field: number }
+  | { type: "noFieldUnder" }
   | { type: "useMugetsu"; iid: number }
   | { type: "doneMugetsu" }
   | { type: "useTrigger"; iid: number; as?: "creature" | "spell" }
@@ -58,6 +60,7 @@ export type Action =
   | { type: "yes" }
   | { type: "no" }
   | { type: "mode"; index: number }
+  | { type: "chooseNumber"; n: number }
   | { type: "pick"; iid: number }
   | { type: "donePicking" };
 
@@ -140,13 +143,12 @@ function ownStatic<K extends import("./abilities.js").AbilityKind>(
 
 /**
  * 流星アーシュ: シンパシー granted to `card` in `p`'s hand — 1 less per own `per` (e.g. ドラゴン) creature.
- * The same granted シンパシー from several sources is one ability, so it is counted once.
+ * Every source grants its own シンパシー and they add up: 2 アーシュ (both ドラゴン) make a card cost 2 × 2 = 4 less.
  */
 function grantedSympathy(s: GameState, p: PlayerId, races: readonly string[] | undefined): number {
   const grants = ownStatic(s, p, "grantSympathy").filter((a) => hasRace(races, a.race));
-  const pers = [...new Set(grants.map((a) => a.per))];
   let total = 0;
-  for (const per of pers) {
+  for (const { per } of grants) {
     total += s.players[p].battle.filter((c) => isCreatureOnBoard(s, c) && hasRace(activeCard(s, c.iid).races, per)).length;
   }
   return total;
@@ -933,6 +935,12 @@ export function legalActions(s: GameState): Action[] {
       if (!mustEvolve(card) || out.length === 0) out.push({ type: "noEvoBase" });
       return out;
     }
+    case "fieldUnder": {
+      const pf = s.pendingFieldUnder[0];
+      if (!pf) return [];
+      const alive = pf.fields.filter((fid) => s.players[pf.player].battle.some((c) => c.iid === fid));
+      return [...alive.map((field): Action => ({ type: "fieldUnder", field })), { type: "noFieldUnder" }];
+    }
     case "mugetsu": {
       const pm = s.pendingMugetsu;
       if (!pm) return [{ type: "doneMugetsu" }];
@@ -1002,6 +1010,8 @@ export function legalActions(s: GameState): Action[] {
             { type: "mode", index: 0 },
             { type: "mode", index: 1 },
           ];
+        case "chooseNumber":
+          return pr.options.map((n): Action => ({ type: "chooseNumber", n }));
         case "pick": {
           const left = pr.candidates.filter((iid) => !pr.picked.includes(iid) && pickFitsBudget(s, pr, iid));
           const out: Action[] = pr.picked.length < pr.max ? left.map((iid): Action => ({ type: "pick", iid })) : [];

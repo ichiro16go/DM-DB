@@ -11,6 +11,7 @@ import { PLAN_ANACOLOR_SEITOKAI, resolveDeckPlan } from "../src/sim/plan.js";
 import { Rng } from "../src/sim/rng.js";
 import { observe } from "../src/sim/view.js";
 import { cardCount, type GameState } from "../src/sim/state.js";
+import { describeCurrentResolution, formatAction } from "../src/sim/timeline.js";
 
 const hasDb = existsSync(DEFAULT_DB_PATH);
 
@@ -128,6 +129,7 @@ function resolveAll(g: Game, s: GameState, pickPrefer?: (candidates: number[]) =
     if (p.type === "order") g.step({ type: "resolve", id: p.options[0]! });
     else if (p.type === "optional") g.step({ type: "yes" });
     else if (p.type === "mode" || p.type === "choosePlayer") g.step({ type: "mode", index: 0 });
+    else if (p.type === "chooseNumber") g.step({ type: "chooseNumber", n: p.options[0]! });
     else if (p.type === "pick") {
       const left = p.candidates.filter((c) => !p.picked.includes(c));
       if (p.picked.length >= p.max || left.length === 0) g.step({ type: "donePicking" });
@@ -155,11 +157,16 @@ describe.skipIf(!hasDb)("アナカラー生徒会 (u-a6370880)", () => {
     expect(effectiveCreaturePayment(s, 0, s.instances[suzuId]!.card).cost).toBe(4);
   });
 
-  it("流星アーシュ: シンパシーは複数のアーシュでも重ならず、コストは1未満にならない", () => {
-    const { s, hand } = setup([ASH, ASH, ASH, ASH, SUZU], { battle: [ASH, ASH, ASH, ASH], hand: [SUZU] });
-    expect(effectiveCreaturePayment(s, 0, s.instances[hand[0]!]!.card).cost).toBe(1); // 4 - 4 dragons → min 1
-    s.players[0].battle = s.players[0].battle.slice(0, 2);
-    expect(effectiveCreaturePayment(s, 0, s.instances[hand[0]!]!.card).cost).toBe(2); // 2 アーシュ: 4 - 2 (not 4 - 4)
+  it("流星アーシュ: シンパシーはアーシュの数だけ重複し、コストは1未満にならない", () => {
+    const { s, hand } = setup([ASH, ASH, SUZU, GYAI, DOGI], { battle: [ASH, ASH], hand: [SUZU, GYAI, DOGI] });
+    const costOf = (iid: number) => effectiveCreaturePayment(s, 0, s.instances[iid]!.card).cost;
+    const [suzuId, gyaiId, dogiId] = hand as [number, number, number];
+    // 2 アーシュ × 2 dragons = 4 less
+    expect(costOf(gyaiId)).toBe(1); // 5 - 4
+    expect(costOf(suzuId)).toBe(1); // 4 - 4 → min 1
+    expect(costOf(dogiId)).toBe(s.instances[dogiId]!.card.cost); // not 生徒会組
+    s.players[0].battle = s.players[0].battle.slice(0, 1);
+    expect(costOf(gyaiId)).toBe(4); // 1 アーシュ × 1 dragon
   });
 
   it("流星アーシュ: ドラゴンではないクリーチャーは出たターンに攻撃できない（自分のクリーチャーも）", () => {
@@ -229,6 +236,9 @@ describe.skipIf(!hasDb)("アナカラー生徒会 (u-a6370880)", () => {
     g.step({ type: "attack", attacker: atk, target: "player" });
     expect(s.phase).toBe("counter");
     expect(s.decider).toBe(0);
+    // shown as 逆転撃, not 鬼エンド
+    expect(legalActions(s).map((a) => formatAction(s, a))).toEqual(["逆転撃 《深淵の逆転撃》", "逆転撃を使わない"]);
+    expect(describeCurrentResolution(s)!.title).toMatch(/の攻撃時：逆転撃$/);
     g.step({ type: "useCounter", iid: hand[0]! });
     resolveAll(g, s);
     expect(s.players[1].graveyard).toContain(atk);
@@ -240,6 +250,36 @@ describe.skipIf(!hasDb)("アナカラー生徒会 (u-a6370880)", () => {
     expect(s.winner).toBeNull();
     expect(p0.mana.filter((m) => m.tapped).length).toBe(3); // paid at the start of the turn
     expect(s.delayedPayments).toEqual([]);
+  });
+
+  it("深淵の逆転撃: G-NEO や EXライフで1度残っても、パワー0以下のままなので続けて破壊される", () => {
+    for (const kind of ["G-NEO", "EXライフ"] as const) {
+      const { g, s, p0, hand } = setup([GYAKUTEN], { hand: [GYAKUTEN], mana: 3 });
+      recolor(s, ["闇"]);
+      const [atk] = toOpponentMain(g, s) as [number];
+      const p1 = s.players[1];
+      const attacker = p1.battle.find((c) => c.iid === atk)!;
+      const extra = p1.deck.shift()!; // the card under the G-NEO / the EXライフ shield
+      if (kind === "G-NEO") {
+        s.instances[atk]!.card = loadDbCard("轟く邪道 レッドゾーン");
+        attacker.under = [extra];
+      } else {
+        s.instances[atk]!.card = vanilla("ex", ["火"], 2, 5000, [{ kind: "exLife" }]);
+        attacker.exShield = extra;
+        p1.shields.push(extra);
+      }
+      const shields = p0.shields.length;
+      g.step({ type: "endMain" });
+      g.step({ type: "attack", attacker: atk, target: "player" });
+      resolveAll(g, s);
+      expect(s.phase).toBe("counter");
+      g.step({ type: "useCounter", iid: hand[0]! });
+      resolveAll(g, s);
+      expect(p1.battle.some((c) => c.iid === atk), kind).toBe(false);
+      expect(p1.graveyard, kind).toEqual(expect.arrayContaining([atk, extra]));
+      expect(p0.shields.length).toBe(shields); // the attack ended
+      expect(cardCount(p1)).toBe(20);
+    }
   });
 
   it("深淵の逆転撃: 支払えなければゲームに負ける／クリーチャーへの攻撃には使えない", () => {
@@ -481,7 +521,7 @@ describe.skipIf(!hasDb)("アナカラー生徒会 (u-a6370880)", () => {
     expect((g as unknown as { staysByLock(ctl: number, iid: number): boolean }).staysByLock(0, d1)).toBe(false);
   });
 
-  it("オーパーツ銃: 水か闇のパワー8000以上に革命チェンジ。ファイナル革命で一番多く壊せるコストを宣言して全破壊し、そのコストを使えなくする", () => {
+  it("オーパーツ銃: 水か闇のパワー8000以上に革命チェンジ。ファイナル革命で数字を選択でき、選んだコストを全破壊しそのコストを使えなくする", () => {
     const { g, s, p0, battle, hand } = setup([JAV, OPA], { battle: [JAV], hand: [OPA] });
     const p1 = s.players[1];
     const [c2a, c2b, c5] = p1.deck.splice(0, 3) as [number, number, number];
@@ -492,6 +532,30 @@ describe.skipIf(!hasDb)("アナカラー生徒会 (u-a6370880)", () => {
     g.step({ type: "attack", attacker: battle[0]!, target: "player" });
     expect(s.phase).toBe("revChange");
     g.step({ type: "revChange", iid: hand[0]! });
+    // 同時誘発（ジャヴェールの離れた時等）があればファイナル革命の解決順を選ぶまで進める
+    for (let guard = 0; guard < 10 && g.state.phase === "effect" && g.state.prompt && g.state.prompt.type !== "chooseNumber"; guard++) {
+      if (g.state.prompt.type === "order") {
+        const opaAb = g.state.queue.find((q) => q.source === hand[0]!);
+        g.step({ type: "resolve", id: opaAb ? opaAb.id : g.state.prompt.options[0]! });
+      } else if (g.state.prompt.type === "optional") {
+        g.step({ type: "yes" });
+      } else {
+        break;
+      }
+    }
+    // ファイナル革命の数字選択ステップで止まること（スキップされないこと）
+    expect(s.phase).toBe("effect");
+    expect(s.prompt?.type).toBe("chooseNumber");
+    const legal = legalActions(s);
+    expect(legal).toContainEqual({ type: "chooseNumber", n: 2 });
+    expect(legal).toContainEqual({ type: "chooseNumber", n: 5 });
+    expect(formatAction(s, { type: "chooseNumber", n: 2 })).toBe("数字 2 を選ぶ（2体破壊）");
+    expect(formatAction(s, { type: "chooseNumber", n: 5 })).toBe("数字 5 を選ぶ（1体破壊）");
+    expect(formatAction(s, { type: "chooseNumber", n: 3 })).toBe("数字 3 を選ぶ");
+    // greedyAgent は最も多く破壊できるコスト2を選ぶ
+    const aiPick = greedyAgent().choose(observe(s, 0), legal, new Rng(1));
+    expect(aiPick).toEqual({ type: "chooseNumber", n: 2 });
+    g.step({ type: "chooseNumber", n: 2 });
     resolveAll(g, s);
     expect(p1.graveyard).toEqual(expect.arrayContaining([c2a, c2b]));
     expect(p1.battle.map((c) => c.iid)).toEqual([c5]);
@@ -510,6 +574,33 @@ describe.skipIf(!hasDb)("アナカラー生徒会 (u-a6370880)", () => {
     p1.mana = p1.deck.splice(0, 3).map((iid) => ({ iid, tapped: false }));
     p1.hand.push(p1.deck.shift()!);
     expect(legalActions(s).some((a) => a.type === "summon")).toBe(false);
+  });
+
+  it("オーパーツ銃: ファイナル革命で最多破壊以外の数字（例: コスト5）もプレイヤーが自由に選べる", () => {
+    const { g, s, battle, hand } = setup([JAV, OPA], { battle: [JAV], hand: [OPA] });
+    const p1 = s.players[1];
+    const [c2a, c2b, c5] = p1.deck.splice(0, 3) as [number, number, number];
+    s.instances[c5]!.card = { ...s.instances[c5]!.card, cost: 5 };
+    p1.battle.push({ iid: c2a, tapped: false, enteredTurn: 0 }, { iid: c2b, tapped: false, enteredTurn: 0 }, { iid: c5, tapped: false, enteredTurn: 0 });
+    s.phase = "attack";
+    g.step({ type: "attack", attacker: battle[0]!, target: "player" });
+    g.step({ type: "revChange", iid: hand[0]! });
+    for (let guard = 0; guard < 10 && g.state.phase === "effect" && g.state.prompt && g.state.prompt.type !== "chooseNumber"; guard++) {
+      if (g.state.prompt.type === "order") {
+        const opaAb = g.state.queue.find((q) => q.source === hand[0]!);
+        g.step({ type: "resolve", id: opaAb ? opaAb.id : g.state.prompt.options[0]! });
+      } else if (g.state.prompt.type === "optional") {
+        g.step({ type: "yes" });
+      } else {
+        break;
+      }
+    }
+    expect(s.prompt?.type).toBe("chooseNumber");
+    g.step({ type: "chooseNumber", n: 5 });
+    resolveAll(g, s);
+    expect(p1.graveyard).toContain(c5);
+    expect(p1.battle.map((c) => c.iid)).toEqual([c2a, c2b]);
+    expect(s.playerLocks.some((l) => l.player === 1 && l.kind === "cannotPlayCost" && l.cost === 5)).toBe(true);
   });
 
   it("ファイナル革命: ドギラゴン逆の極限ファイナル革命を使ったターンは、オーパーツ銃のファイナル革命は使えない", () => {

@@ -14,6 +14,7 @@ export interface SeenCreature extends SeenCard {
   tapped: boolean;
   sick: boolean; // entered this turn (cannot attack yet)
   protected: boolean; // ジャストダイバー: cannot be attacked now
+  underCount?: number;
 }
 export interface SeenMana extends SeenCard {
   tapped: boolean;
@@ -59,6 +60,7 @@ export type PromptView =
   | { type: "order"; abilities: { id: number; source: SeenCard }[] }
   | { type: "optional"; source: SeenCard; what: string }
   | { type: "mode"; source: SeenCard; options: number; left: number }
+  | { type: "chooseNumber"; source: SeenCard; options: number[]; what: string }
   | { type: "pick"; source: SeenCard; as: string; candidates: PickCandidate[]; picked: number[]; min: number; max: number };
 
 function promptView(s: GameState, me: PlayerId): PromptView | null {
@@ -75,6 +77,8 @@ function promptView(s: GameState, me: PlayerId): PromptView | null {
       return { type: "mode", source: src!, options: pr.options, left: pr.left };
     case "choosePlayer":
       return { type: "mode", source: src!, options: 2, left: 1 };
+    case "chooseNumber":
+      return { type: "chooseNumber", source: src!, options: [...pr.options], what: pr.what };
     case "pick":
       return {
         type: "pick",
@@ -86,7 +90,7 @@ function promptView(s: GameState, me: PlayerId): PromptView | null {
         candidates: pr.candidates.map((iid) => {
           const owner = s.instances[iid]!.owner;
           const pl = s.players[owner];
-          const zone = pl.battle.some((c) => c.iid === iid)
+          const zone = pl.battle.some((c) => c.iid === iid || c.under?.includes(iid))
             ? "battle"
             : pl.mana.some((m) => m.iid === iid)
               ? "mana"
@@ -114,6 +118,7 @@ export function observe(s: GameState, me: PlayerId): PlayerView {
         tapped: c.tapped,
         sick: c.enteredTurn >= s.turn,
         protected: (c.protectedUntilTurn ?? 0) > s.turn,
+        ...(c.under?.length ? { underCount: c.under.length } : {}),
       })),
       mana: pl.mana.map((m) => ({ iid: m.iid, card: cardOf(s, m.iid), tapped: m.tapped })),
       graveyard: pl.graveyard.map((iid) => ({ iid, card: cardOf(s, iid) })),

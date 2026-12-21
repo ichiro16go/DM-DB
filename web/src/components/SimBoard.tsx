@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { currentPower, isProtected, isSick } from "../../../src/sim/actions";
-import { activeCard, cardOf, isHyper, type Creature, type GameState, type ManaSlot, type PlayerId } from "../../../src/sim/state";
+import { activeCard, cardOf, isHyper, isSealed, type Creature, type GameState, type ManaSlot, type PlayerId } from "../../../src/sim/state";
 import { formatPrompt, PHASE_LABEL, shortAbilityTags, type ReplayStep, type StepDiff } from "../../../src/sim/timeline";
 import { CivBar } from "./Card";
 
@@ -31,11 +31,13 @@ function BattleCard({
   creature,
   diff,
   onSelect,
+  onInspectUnder,
 }: {
   state: GameState;
   creature: Creature;
   diff: StepDiff;
   onSelect: (cardId: string) => void;
+  onInspectUnder: (title: string, iids: number[]) => void;
 }) {
   const card = activeCard(state, creature.iid);
   const hyper = isHyper(state, creature);
@@ -50,12 +52,50 @@ function BattleCard({
   const tags = shortAbilityTags(card);
   const hl = diffClass(creature.iid, diff);
 
+  // A sealed creature is ignored by the game: no power, abilities or status, only the number of face-down seals
+  if (isSealed(creature)) {
+    const count = creature.seals!.length;
+    return (
+      <button
+        type="button"
+        className={`sim-card sim-card-battle is-sealed ${creature.tapped ? "is-tapped" : ""} ${hl}`}
+        onClick={() => onSelect(card.id)}
+        title={[
+          `封印 ${count}枚：封印がすべて外れるまで無視される（攻撃・ブロック・能力なし）`,
+          "同じ文明のコマンドが自分の場に出るたびに1枚外れる",
+          "",
+          card.name,
+          ...(card.text ?? []),
+        ].join("\n")}
+      >
+        <CivBar civs={card.civs} />
+        <div className="sim-seal-band">封印 ×{count}</div>
+        <div className="sim-card-name">{card.name}</div>
+        <div className="sim-card-tags">
+          <span className="sim-pill">無視されている</span>
+          {creature.tapped && <span className="sim-pill pill-tap">タップ</span>}
+        </div>
+      </button>
+    );
+  }
+
+  const under = creature.under ?? [];
+  const underLabel = card.type === "creature" ? "進化元" : "下";
+  const underNames = under.map((u) => cardOf(state, u).name);
+
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       className={`sim-card sim-card-battle ${creature.tapped ? "is-tapped" : ""} ${hl}`}
       onClick={() => onSelect(card.id)}
-      title={[card.name, ...(card.text ?? [])].join("\n")}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect(card.id);
+        }
+      }}
+      title={[card.name, ...(underNames.length > 0 ? [`${underLabel}: ${underNames.join(" / ")}`] : []), ...(card.text ?? [])].join("\n")}
     >
       <CivBar civs={card.civs} />
       <div className="sim-card-top">
@@ -75,10 +115,18 @@ function BattleCard({
         {sick && <span className="sim-pill pill-sick">酔い</span>}
         {jd && <span className="sim-pill pill-jd">JD</span>}
         {creature.exShield !== undefined && <span className="sim-pill pill-ex">EX盾</span>}
-        {creature.under && creature.under.length > 0 && (
-          <span className="sim-pill pill-ex" title={`下: ${creature.under.map((u) => cardOf(state, u).name).join(" / ")}`}>
-            進化({creature.under.length})
-          </span>
+        {under.length > 0 && (
+          <button
+            type="button"
+            className="sim-pill pill-ex sim-under-btn"
+            title={`${underLabel}を確認: ${underNames.join(" / ")}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onInspectUnder(`《${card.name}》の${underLabel}`, under);
+            }}
+          >
+            {underLabel}({under.length}) ▸
+          </button>
         )}
         {cannotAttack && <span className="sim-pill pill-mod">攻撃不可</span>}
         {cannotBlock && <span className="sim-pill pill-mod">ブロック不可</span>}
@@ -92,7 +140,7 @@ function BattleCard({
         ))}
         {tags.length > 3 && <span className="sim-pill">+{tags.length - 3}</span>}
       </div>
-    </button>
+    </div>
   );
 }
 
@@ -388,7 +436,16 @@ export function SimBoard({ step, agents, perspective, onSelectCard }: Props) {
           {ps.battle.length === 0 ? (
             <span className="muted small">クリーチャーなし</span>
           ) : (
-            ps.battle.map((c) => <BattleCard key={c.iid} state={state} creature={c} diff={diff} onSelect={onSelectCard} />)
+            ps.battle.map((c) => (
+              <BattleCard
+                key={c.iid}
+                state={state}
+                creature={c}
+                diff={diff}
+                onSelect={onSelectCard}
+                onInspectUnder={(title, iids) => setInspect({ title, iids })}
+              />
+            ))
           )}
         </div>
       </div>

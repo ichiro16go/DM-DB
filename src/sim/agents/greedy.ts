@@ -508,6 +508,17 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
           return bases[0]!;
         }
 
+        case "fieldUnder": {
+          const puts = legal.filter((a): a is Extract<Action, { type: "fieldUnder" }> => a.type === "fieldUnder");
+          const noPut = first("noFieldUnder");
+          if (puts.length === 0 || (noPut && view.self.deckCount <= p.stopDrawingAtDeck)) return noPut ?? legal[0]!;
+          const underOf = (fid: number) => view.self.battle.find((c) => c.iid === fid)?.underCount ?? 0;
+          // Prioritize the field with <4 cards under it that is closest to 4 (unlocks 無月の門99 fastest)
+          const notFull = puts.filter((a) => underOf(a.field) < 4);
+          if (notFull.length > 0) return notFull.sort((a, b) => underOf(b.field) - underOf(a.field))[0]!;
+          return puts.sort((a, b) => underOf(a.field) - underOf(b.field))[0]!;
+        }
+
         case "block": {
           const blocks = legal.filter((a): a is Extract<Action, { type: "block" }> => a.type === "block");
           const at = view.attack;
@@ -573,6 +584,20 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
                 return effectScore(steps);
               };
               return modes.sort((x, y) => scoreMode(y.index) - scoreMode(x.index))[0]!;
+            }
+            case "chooseNumber": {
+              const choices = legal.filter((x): x is Extract<Action, { type: "chooseNumber" }> => x.type === "chooseNumber");
+              const counts = new Map<number, number>();
+              for (const c of view.opponent.battle) {
+                counts.set(c.card.cost, (counts.get(c.card.cost) ?? 0) + 1);
+              }
+              const bestHit = choices
+                .map((a) => ({ a, hits: counts.get(a.n) ?? 0 }))
+                .filter((x) => x.hits > 0)
+                .sort((x, y) => y.hits - x.hits || y.a.n - x.a.n)[0];
+              if (bestHit) return bestHit.a;
+              const targetCost = Math.max(2, Math.min(view.opponent.mana.length + 1, 10));
+              return choices.find((a) => a.n === targetCost) ?? choices[0]!;
             }
             case "pick": {
               const picks = legal.filter((x): x is Extract<Action, { type: "pick" }> => x.type === "pick");

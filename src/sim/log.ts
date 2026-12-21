@@ -162,6 +162,8 @@ export function createEventFormatter() {
         const evo = e.on !== undefined ? `（${name(s, e.on)} の上に進化）` : "";
         return [`      ${name(s, e.iid)} ${e.reason === "destroy" ? "を破壊" : `→ ${MOVE_TO[e.to]}${evo}`}`];
       }
+      case "fieldUnder":
+        return [`      ${name(s, e.spell)} を ${name(s, e.field)} の下に置く（${who(e.player)}）`];
       case "tap":
         return [`      ${name(s, e.iid)} を${e.tapped ? "タップ" : "アンタップ"}`];
       case "discard":

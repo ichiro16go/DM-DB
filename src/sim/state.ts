@@ -85,6 +85,7 @@ export type Prompt =
   | { type: "optional"; player: PlayerId; what: string } // 「〜してもよい」
   | { type: "mode"; player: PlayerId; options: number; left: number; repeat: boolean }
   | { type: "choosePlayer"; player: PlayerId; what: string } // mode 0 = self, mode 1 = opponent
+  | { type: "chooseNumber"; player: PlayerId; options: number[]; what: string }
   | {
       type: "pick";
       player: PlayerId;
@@ -176,6 +177,12 @@ export interface PendingMugetsu {
   trigger: "madoguPlay" | "eachTurnEnd";
   used: number[];
 }
+/** A pending choice after casting a 魔導具 spell: tuck it under a 卍 新世壊 卍 (+1 draw) or send it to graveyard. */
+export interface PendingFieldUnder {
+  player: PlayerId;
+  spellIid: number;
+  fields: number[];
+}
 export type { Until };
 
 /**
@@ -198,6 +205,7 @@ export type Phase =
   | "sBack"
   | "leaveSave"
   | "evoBase"
+  | "fieldUnder"
   | "mugetsu"
   | "trigger"
   | "effect"
@@ -252,6 +260,7 @@ export interface GameState {
   pendingLeaveSaves: PendingLeaveSave[];
   pendingBattle: PendingBattle | null;
   pendingEvos: PendingEvo[];
+  pendingFieldUnder: PendingFieldUnder[];
   pendingMugetsu: PendingMugetsu | null;
   /** Queued extra turns (FIFO: next extra turn's active player) */
   extraTurnQueue: PlayerId[];
@@ -362,6 +371,8 @@ function clonePrompt(pr: Prompt): Prompt {
       return { type: "mode", player: pr.player, options: pr.options, left: pr.left, repeat: pr.repeat };
     case "choosePlayer":
       return { type: "choosePlayer", player: pr.player, what: pr.what };
+    case "chooseNumber":
+      return { type: "chooseNumber", player: pr.player, options: pr.options.slice(), what: pr.what };
     case "pick":
       return {
         type: "pick",
@@ -419,6 +430,7 @@ export const cloneState = (s: GameState): GameState => ({
   pendingLeaveSaves: s.pendingLeaveSaves.map((ls) => ({ ...ls })),
   pendingBattle: s.pendingBattle ? { ...s.pendingBattle, candidates: s.pendingBattle.candidates.slice() } : null,
   pendingEvos: s.pendingEvos.map((pe) => ({ ...pe })),
+  pendingFieldUnder: s.pendingFieldUnder.map((pf) => ({ ...pf, fields: pf.fields.slice() })),
   pendingMugetsu: s.pendingMugetsu ? { ...s.pendingMugetsu, used: s.pendingMugetsu.used.slice() } : null,
   extraTurnQueue: s.extraTurnQueue.slice(),
   inExtraTurn: s.inExtraTurn,
