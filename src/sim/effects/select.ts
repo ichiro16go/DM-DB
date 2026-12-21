@@ -21,6 +21,8 @@ export function zoneCards(s: GameState, p: PlayerId, zone: Zone): number[] {
       return [...pl.graveyard];
     case "handOrGrave":
       return [...pl.hand, ...pl.graveyard];
+    case "handOrMana":
+      return [...pl.hand, ...pl.mana.map((m) => m.iid)];
     case "shield":
       return [...pl.shields];
     case "deck":

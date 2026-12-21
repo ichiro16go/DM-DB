@@ -52,7 +52,7 @@ export type Condition =
 /** A sequence of steps, or "choose N of these modes" (modes may repeat when `repeat`). */
 export type Effect = Step[] | { chooseModes: number; repeat?: boolean; modes: Step[][] };
 
-export type Zone = "battle" | "hand" | "mana" | "graveyard" | "handOrGrave" | "shield" | "deck";
+export type Zone = "battle" | "hand" | "mana" | "graveyard" | "handOrGrave" | "handOrMana" | "shield" | "deck";
 
 export interface Selector {
   zone: Zone;
@@ -180,6 +180,8 @@ export type Step = (
   | { op: "cancelAttack" }
   /** 「このターン、相手のクリーチャーは攻撃できない」 (player-level: creatures that enter later are included) */
   | { op: "lockAttack"; player: "opponent" | "self"; until: Until }
+  /** 「相手のカードの効果によって、自分のクリーチャーは離れない」 */
+  | { op: "protectCreatures"; until: Until }
 ) & {
   /** ask the controller first (「〜してもよい」) */
   optional?: boolean;

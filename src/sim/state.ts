@@ -62,7 +62,7 @@ export interface PendingAbility {
   /** The card that caused an external trigger (e.g. oppEnter creature iid). */
   triggerTarget?: number;
   /** Once-per-game marker (e.g. 終極宣言 / 無月の門99). */
-  oncePerGame?: "finalDeclaration" | "mugetsu99";
+  oncePerGame?: "finalDeclaration" | "mugetsu99" | "finalRevolution";
   /** After resolving a spell, put it on the bottom of its owner's deck instead of the graveyard. */
   toDeckBottom?: boolean;
 }
@@ -124,7 +124,7 @@ export interface Modifier {
 /** A temporary player-level restriction (e.g. ジャミング・チャフ / すべて見えているぞ！ / ライバック). */
 export interface PlayerLock {
   player: PlayerId;
-  kind: "cannotCastSpells" | "attackBlockLimit" | "cannotLose" | "creatureLimit" | "cannotAttack";
+  kind: "cannotCastSpells" | "attackBlockLimit" | "cannotLose" | "creatureLimit" | "cannotAttack" | "creaturesStay";
   max?: number;
   /** waits for `player`'s next turn to start (「次の相手のターン中」); `expires` is set then */
   pending?: boolean;
@@ -273,6 +273,11 @@ export interface GameState {
   manaSummonUsedThisTurn: number[];
   /** whether each player has used once-per-game abilities */
   finalDeclarationUsed: [boolean, boolean];
+  /** ファイナル革命: used this game / the turn number it was last used (-1: never) */
+  finalRevolutionUsed: [boolean, boolean];
+  finalRevolutionTurn: [number, number];
+  /** 流星のガイアッシュ・カイザー: put out a creature or cast a spell without tapping mana this turn */
+  freePlayThisTurn: [boolean, boolean];
   mugetsu99Used: [boolean, boolean];
   /** abilities resolved since the last player action (loop guard) */
   chain: number;
@@ -426,6 +431,9 @@ export const cloneState = (s: GameState): GameState => ({
   blocksThisTurn: [s.blocksThisTurn[0], s.blocksThisTurn[1]],
   manaSummonUsedThisTurn: s.manaSummonUsedThisTurn.slice(),
   finalDeclarationUsed: [s.finalDeclarationUsed[0], s.finalDeclarationUsed[1]],
+  finalRevolutionUsed: [s.finalRevolutionUsed[0], s.finalRevolutionUsed[1]],
+  finalRevolutionTurn: [s.finalRevolutionTurn[0], s.finalRevolutionTurn[1]],
+  freePlayThisTurn: [s.freePlayThisTurn[0], s.freePlayThisTurn[1]],
   mugetsu99Used: [s.mugetsu99Used[0], s.mugetsu99Used[1]],
   chain: s.chain,
   attackedThisTurn: s.attackedThisTurn,

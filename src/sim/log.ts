@@ -197,6 +197,8 @@ export function createEventFormatter() {
                   ? "このターン攻撃できない"
                   : e.kind === "attackCancelled"
                     ? "の攻撃は中止された"
+                    : e.kind === "creaturesStay"
+                      ? "のクリーチャーは相手の効果で離れない"
                     : "ゲームに負けない"
           }`,
         ];

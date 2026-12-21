@@ -266,6 +266,7 @@ function describePickPrompt(s: GameState, pr: Extract<NonNullable<GameState["pro
     const zoneLabel = {
       battle: "バトルゾーン",
       hand: "手札",
+      handOrMana: "手札かマナゾーン",
       mana: "マナゾーン",
       graveyard: "墓地",
       handOrGrave: "手札または墓地",
@@ -573,6 +574,10 @@ function shortTag(a: Ability): string | null {
       return `逆転撃`;
     case "ninjaStrike":
       return `NS${a.mana}`;
+    case "oppFreePlaySummon":
+      return `タダ出し反応`;
+    case "oppCannotAttackPlayerEnteredTurn":
+      return `召喚酔い強制(自分)`;
     case "noUntap":
       return `アンタップしない`;
     case "sinkalize":

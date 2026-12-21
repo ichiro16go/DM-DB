@@ -50,7 +50,7 @@ export type Ability =
       otherOnly?: boolean;
       summonOnly?: boolean;
       oncePerTurn?: boolean;
-      oncePerGame?: "finalDeclaration" | "mugetsu99";
+      oncePerGame?: "finalDeclaration" | "mugetsu99" | "finalRevolution";
       condition?: Condition;
       conditionRace?: string;
       conditionCiv?: Civ;
@@ -135,10 +135,10 @@ export type Ability =
   | { kind: "shieldCostReduce"; max: number }
   /** G・ゼロ: free summon when `count` own creatures of the race / civilization are on board; マスターG・G・G: when this is the only card in hand */
   | { kind: "gZero"; race?: string; civ?: Civ; count: number; handOnlySelf?: boolean }
-  /** 常在コスト軽減 (アシステスト・シネラリア / クロカミ等) */
-  | { kind: "costReduce"; amount: number; race?: string; cardType: "any" | "spell" | "creature" }
-  /** 革命チェンジ: on attack of matching creature, swap with this card from hand */
-  | { kind: "revChange"; race?: string; minCost?: number }
+  /** 常在コスト軽減 (アシステスト・シネラリア / クロカミ等。minCost: 「コスト10以上のクリーチャー」) */
+  | { kind: "costReduce"; amount: number; race?: string; cardType: "any" | "spell" | "creature"; minCost?: number }
+  /** 革命チェンジ: on attack of matching creature, swap with this card from hand (civs: any of; minPower: current power) */
+  | { kind: "revChange"; race?: string; minCost?: number; civs?: Civ[]; minPower?: number }
   /** 種族アンブロックオーラ (超重竜 ゴルファンタジスタ) */
   | { kind: "auraUnblockable"; race: string }
   /** ターン1マナ召喚 (チアスカーレット アカネ) */
@@ -223,7 +223,14 @@ export type Ability =
    * ニンジャ・ストライク N / ウラ・ニンジャ・ストライク N（文明）: when an opponent's creature attacks, with N+ mana
    * (and those civilizations in mana for ウラ), may summon this シノビ for free (once per attack); it goes to the deck bottom at the end of the turn
    */
-  | { kind: "ninjaStrike"; mana: number; civs: Civ[] };
+  | { kind: "ninjaStrike"; mana: number; civs: Civ[] }
+  /**
+   * 流星のガイアッシュ・カイザー: at the end of the opponent's turn, if they put out a creature or cast a spell without tapping mana
+   * that turn and its owner has no 《name》, may summon this from hand for free
+   */
+  | { kind: "oppFreePlaySummon"; name: string }
+  /** 流星のガイアッシュ・カイザー: 相手のクリーチャーは、出たターンに自分 (this card's controller) を攻撃できない */
+  | { kind: "oppCannotAttackPlayerEnteredTurn" };
 
 export type AbilityKind = Ability["kind"];
 
@@ -507,6 +514,20 @@ export const ABILITY_TABLE: Rule[] = [
     make: (m) => ({ kind: "costReduce", amount: Number(m[1]), cardType: "spell" }),
   },
   {
+    // 「光または自然の、パワー8000以上のクリーチャー」「光または水の、コスト5以上のドラゴン」
+    re: /^革命チェンジ\s*[:：]\s*((?:光|水|闇|火|自然)(?:または(?:光|水|闇|火|自然))*)の、?(?:(コスト|パワー)(\d+)以上の)?(.+)$/,
+    make: (m) => {
+      const noun = m[4]!.trim();
+      return {
+        kind: "revChange",
+        civs: parseCivList(m[1]!),
+        ...(m[2] === "コスト" ? { minCost: Number(m[3]) } : {}),
+        ...(m[2] === "パワー" ? { minPower: Number(m[3]) } : {}),
+        ...(noun === "クリーチャー" ? {} : { race: noun }),
+      };
+    },
+  },
+  {
     re: /^革命チェンジ\s*[:：]\s*(?:コスト(\d+)以上の)?(.+)$/,
     make: (m) => ({ kind: "revChange", ...(m[1] ? { minCost: Number(m[1]) } : {}), race: m[2]!.trim() }),
   },
@@ -641,6 +662,15 @@ export const ABILITY_TABLE: Rule[] = [
       return { kind: "gyakutenCast", cost: p.cost, civs: p.civs };
     },
   },
+  {
+    re: /^相手のターンの終わりに、相手がそのターン中、マナゾーンのカードをタップせずに、クリーチャーを出すか呪文を唱えていて、自分の\s*《(.+?)》がなければ、このクリーチャーをコストを支払わずに召喚してもよい。$/,
+    make: (m) => ({ kind: "oppFreePlaySummon", name: m[1]!.trim() }),
+  },
+  {
+    re: /^自分のコスト(\d+)以上のクリーチャーの召喚コストを(\d+)少なくする。(?:ただし、?コストは0以下にならない。)?$/,
+    make: (m) => ({ kind: "costReduce", amount: Number(m[2]), cardType: "creature", minCost: Number(m[1]) }),
+  },
+  { re: /^相手のクリーチャーは、出たターンに自分を攻撃できない。$/, make: () => ({ kind: "oppCannotAttackPlayerEnteredTurn" }) },
   // ニンジャ・ストライク without a civilization requirement (ウラ・… is read from the raw line in parseCardText: its civilizations are in parentheses)
   { re: /^ニンジャ・ストライク\s*(\d+)$/, make: (m) => ({ kind: "ninjaStrike", mana: Number(m[1]), civs: [] }) },
 ];
@@ -828,9 +858,9 @@ export function abilityLabel(a: Ability): string {
     case "gZero":
       return a.handOnlySelf ? "マスターG・G・G" : `G・ゼロ(${a.race ?? a.civ}${a.count})`;
     case "costReduce":
-      return `${a.race ?? (a.cardType === "spell" ? "呪文" : "")}軽減-${a.amount}`;
+      return `${a.minCost ? `コスト${a.minCost}以上` : ""}${a.race ?? (a.cardType === "spell" ? "呪文" : "")}軽減-${a.amount}`;
     case "revChange":
-      return `革命チェンジ(${a.minCost ? `${a.minCost}+` : ""}${a.race ?? ""})`;
+      return `革命チェンジ(${a.civs ? a.civs.join("/") : ""}${a.minPower ? `パワー${a.minPower}+` : ""}${a.minCost ? `${a.minCost}+` : ""}${a.race ?? ""})`;
     case "auraUnblockable":
       return `${a.race}アンブロック`;
     case "manaSummonOnce":
@@ -922,6 +952,10 @@ export function abilityLabel(a: Ability): string {
       return `逆転撃(${a.civs.join("")}${a.cost})`;
     case "ninjaStrike":
       return `ニンジャ・ストライク${a.mana}${a.civs.length ? `(${a.civs.join("/")})` : ""}`;
+    case "oppFreePlaySummon":
+      return "相手のタダ出しに反応して召喚";
+    case "oppCannotAttackPlayerEnteredTurn":
+      return "相手は出たターン自分を攻撃不可";
   }
 }
 

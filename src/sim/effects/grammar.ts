@@ -26,7 +26,7 @@ interface TriggerMatch {
   otherOnly?: boolean;
   summonOnly?: boolean;
   oncePerTurn?: boolean;
-  oncePerGame?: "finalDeclaration" | "mugetsu99";
+  oncePerGame?: "finalDeclaration" | "mugetsu99" | "finalRevolution";
   optional?: boolean;
   condition?: Condition;
   conditionRace?: string;
@@ -55,6 +55,10 @@ const TRIGGER_PREFIXES: [RegExp, TriggerMatch][] = [
     { when: ["turnEnd"], condition: "fieldUnderAtLeast4", oncePerGame: "mugetsu99", optional: true },
   ],
   [/^このG城が表向きで自分のシールドゾーンに置かれた時、/, { when: ["enter"] }],
+  [
+    /^極限ファイナル革命\s*[:：]\s*このクリーチャーが出た時、このゲーム中に自分が他の「ファイナル革命」を使っていなければ、/,
+    { when: ["enter"], oncePerGame: "finalRevolution" },
+  ],
   [/^このタマシードが出た時、/, { when: ["enter"] }],
   [/^このタマシードが破壊された時、/, { when: ["destroyed"] }],
   [
@@ -255,6 +259,18 @@ export function parseSentence(raw: string, ctx: Ctx): Step[] | null {
     ];
   }
   if (s === "次の自分のターンのはじめまで、自分はゲームに負けない") return [{ op: "cannotLose", until: "nextOwnTurn" }];
+  if (s === "次の自分のターンのはじめまで、自分はゲームに負けず、相手のカードの効果によって、自分のクリーチャーは離れない")
+    return [
+      { op: "cannotLose", until: "nextOwnTurn" },
+      { op: "protectCreatures", until: "nextOwnTurn" },
+    ];
+  if ((m = s.match(/^コストの合計が(\d+)以下になるように、クリーチャーを(\d+)体まで自分の手札またはマナゾーンから出す$/))) {
+    const as = newVar(ctx);
+    return [
+      { op: "select", as, from: { zone: "handOrMana", owner: "self", filter: { type: "creature" } }, count: Number(m[2]), upTo: true, totalCostMax: Number(m[1]) },
+      { op: "toBattle", target: as },
+    ];
+  }
   if (s === "次の自分のターンのはじめまで、自分のクリーチャー1体は呪文によって相手に選ばれない") {
     const as = newVar(ctx);
     return [

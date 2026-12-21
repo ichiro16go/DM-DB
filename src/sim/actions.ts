@@ -102,7 +102,13 @@ export function planPayment(s: GameState, mana: ManaSlot[], card: FacePayment): 
   return used.size === card.cost ? [...used] : null;
 }
 
-function staticCostReduction(s: GameState, p: PlayerId, races: readonly string[] | undefined, cardType: "creature" | "spell" | "any"): number {
+function staticCostReduction(
+  s: GameState,
+  p: PlayerId,
+  races: readonly string[] | undefined,
+  cardType: "creature" | "spell" | "any",
+  cost?: number,
+): number {
   let total = 0;
   for (const c of s.players[p].battle) {
     if (isSealed(c)) continue;
@@ -110,6 +116,7 @@ function staticCostReduction(s: GameState, p: PlayerId, races: readonly string[]
       if (a.kind !== "costReduce") continue;
       if (a.cardType !== "any" && a.cardType !== cardType) continue;
       if (a.race && !hasRace(races, a.race)) continue;
+      if (a.minCost !== undefined && (cost ?? 0) < a.minCost) continue;
       total += a.amount;
     }
   }
@@ -190,7 +197,7 @@ export function effectiveCreaturePayment(
     }
   }
   const base = creaturePayment(card);
-  let discount = staticCostReduction(s, p, card.races, "creature");
+  let discount = staticCostReduction(s, p, card.races, "creature", base.cost);
   for (const a of card.abilities) {
     if (a.kind === "selfCostReduce") {
       if (a.when === "graveNonCreatureCount") {
@@ -226,7 +233,7 @@ export function effectiveCreaturePayment(
 
 /** Spell payment for `sf` by `p` after static cost reductions and optional B・A・D・S (minimum cost 1). */
 export function effectiveSpellPayment(s: GameState, p: PlayerId, sf: SimSpellFace, opts?: { bads?: boolean }): FacePayment {
-  let discount = staticCostReduction(s, p, sf.races, "spell");
+  let discount = staticCostReduction(s, p, sf.races, "spell", sf.cost);
   if (opts?.bads) {
     for (const a of sf.abilities) if (a.kind === "bads") discount += a.amount;
   }
@@ -237,7 +244,7 @@ export function effectiveSpellPayment(s: GameState, p: PlayerId, sf: SimSpellFac
 
 /** Payment for playing a G城 / field / tamaseed `card` by `p`. */
 export function effectiveCastlePayment(s: GameState, p: PlayerId, card: SimCard): FacePayment {
-  const discount = staticCostReduction(s, p, card.races, "any");
+  const discount = staticCostReduction(s, p, card.races, "any", card.cost);
   const civs = card.creatureCivs ?? card.civs;
   if (discount <= 0) return { cost: card.cost, civs };
   return { cost: Math.max(1, card.cost - discount), civs };
@@ -323,6 +330,8 @@ export function revChangeCandidates(s: GameState, p: PlayerId, attackerIid: numb
     if (!rc || rc.kind !== "revChange") continue;
     if (rc.minCost !== undefined && atk.cost < rc.minCost) continue;
     if (rc.race && !hasRace(atk.races, rc.race)) continue;
+    if (rc.civs && !rc.civs.some((civ) => atk.civs.includes(civ))) continue;
+    if (rc.minPower !== undefined && currentPower(s, attackerIid, false) < rc.minPower) continue;
     seen.add(c.id);
     out.push(iid);
   }
@@ -677,7 +686,9 @@ export function attackTargets(s: GameState, c: Creature): ("player" | number)[] 
   const mach = has(card, "machFighter") && sick;
   if (sick && !speed && !mach) return [];
   const out: ("player" | number)[] = [];
-  if ((!sick || speed) && !cannotAttackPlayer(card)) out.push("player");
+  // 流星のガイアッシュ・カイザー: 相手のクリーチャーは、出たターンに自分を攻撃できない
+  const noPlayerThisTurn = !ignoreLock && c.enteredTurn === s.turn && ownStatic(s, other(s.active), "oppCannotAttackPlayerEnteredTurn").length > 0;
+  if ((!sick || speed) && !cannotAttackPlayer(card) && !noPlayerThisTurn) out.push("player");
   const untappedOk = mach || (has(card, "canAttackUntapped") && !sick);
   for (const t of s.players[other(s.active)].battle) {
     if (!isCreatureOnBoard(s, t)) continue;

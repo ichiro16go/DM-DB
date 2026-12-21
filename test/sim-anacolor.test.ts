@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_DB_PATH } from "../src/lib/raw.js";
 import { CardResolver } from "../src/meta/decklist.js";
 import { openDb, SearchEngine } from "../src/search/engine.js";
-import { attackTargets, effectiveCreaturePayment, effectiveHas } from "../src/sim/actions.js";
+import { attackTargets, effectiveCreaturePayment, effectiveHas, revChangeCandidates } from "../src/sim/actions.js";
 import { fromCardItem, type Civ, type SimCard } from "../src/sim/cards.js";
 import { Game } from "../src/sim/engine.js";
 import { cardCount, type GameState } from "../src/sim/state.js";
@@ -57,6 +57,8 @@ const DARK = "悪魔龍 ダークマスターズ";
 const GYAKUTEN = "深淵の逆転撃";
 const AOGIRI = "切札混成 光隼 蒼斬丸";
 const STELLA = "天革の騎令嬢 ミラクルステラ";
+const GAIASH = "流星のガイアッシュ・カイザー";
+const DOGI = "烈しき切札 ドギラゴン逆";
 
 /** Recolor player 0's vanilla filler cards (mana etc.) */
 function recolor(s: GameState, civs: Civ[]) {
@@ -357,5 +359,119 @@ describe.skipIf(!hasDb)("アナカラー生徒会 (u-a6370880)", () => {
     g.step({ type: "endMain" });
     const c = p1.battle.find((x) => x.iid === atk)!;
     expect(attackTargets(s, c)).toEqual([]);
+  });
+
+  it("ガイアッシュ・カイザー: 相手がマナをタップせずにクリーチャーを出したターンの終わりに、手札からタダで召喚できる（2枚あっても1体）", () => {
+    const { g, s, p0, hand } = setup([GAIASH, GAIASH], { hand: [GAIASH, GAIASH] });
+    toOpponentMain(g, s, 0);
+    const p1 = s.players[1];
+    // a paid summon does not count
+    p1.mana = p1.deck.splice(0, 2).map((iid) => ({ iid, tapped: false }));
+    p1.hand.push(p1.deck.shift()!);
+    g.step({ type: "summon", iid: p1.hand[p1.hand.length - 1]! });
+    expect(s.freePlayThisTurn[1]).toBe(false);
+    // a cost-0 summon taps no mana
+    const free = p1.deck.shift()!;
+    s.instances[free]!.card = { ...s.instances[free]!.card, cost: 0 };
+    p1.hand.push(free);
+    g.step({ type: "summon", iid: free });
+    expect(s.freePlayThisTurn[1]).toBe(true);
+    const handBefore = p0.hand.length;
+    g.step({ type: "endMain" });
+    g.step({ type: "endAttack" });
+    expect(s.prompt?.type).toBe("optional");
+    expect(s.prompt?.player).toBe(0);
+    resolveAll(g, s);
+    expect(p0.battle.filter((c) => hand.includes(c.iid)).length).toBe(1);
+    expect(p0.hand.length).toBe(handBefore - 1 + 2 + 1); // -1 ガイアッシュ, +2 出た時, +1 own draw step
+  });
+
+  it("ガイアッシュ・カイザー: 相手がマナを払っただけなら誘発しない", () => {
+    const { g, s, p0, hand } = setup([GAIASH], { hand: [GAIASH] });
+    toOpponentMain(g, s, 0);
+    const p1 = s.players[1];
+    p1.mana = p1.deck.splice(0, 2).map((iid) => ({ iid, tapped: false }));
+    p1.hand.push(p1.deck.shift()!);
+    g.step({ type: "summon", iid: p1.hand[p1.hand.length - 1]! });
+    g.step({ type: "endMain" });
+    g.step({ type: "endAttack" });
+    resolveAll(g, s);
+    expect(p0.battle.some((c) => c.iid === hand[0])).toBe(false);
+  });
+
+  it("ガイアッシュ・カイザー: コスト10以上のクリーチャーを4軽減／相手のクリーチャーは出たターンに自分を攻撃できない（クリーチャーへは可）", () => {
+    const { g, s, p0 } = setup([GAIASH, DOGI], { battle: [GAIASH], hand: [DOGI] });
+    const big = p0.deck.find((x) => s.instances[x]!.card.name.startsWith("V"))!;
+    s.instances[big]!.card = { ...s.instances[big]!.card, cost: 11 };
+    p0.hand.push(big);
+    expect(effectiveCreaturePayment(s, 0, s.instances[big]!.card).cost).toBe(7);
+    expect(effectiveCreaturePayment(s, 0, loadDbCard(DOGI)).cost).toBe(8);
+    const mine = p0.deck.shift()!;
+    p0.battle.push({ iid: mine, tapped: true, enteredTurn: 0 });
+    toOpponentMain(g, s, 0);
+    const p1 = s.players[1];
+    const sa = p1.deck.shift()!;
+    s.instances[sa]!.card = { ...s.instances[sa]!.card, abilities: [{ kind: "speedAttacker" }] };
+    p1.battle.push({ iid: sa, tapped: false, enteredTurn: s.turn });
+    g.step({ type: "endMain" });
+    const targets = attackTargets(s, p1.battle.find((c) => c.iid === sa)!);
+    expect(targets).not.toContain("player");
+    expect(targets).toContain(mine);
+  });
+
+  it("ドギラゴン逆: 光または自然のパワー8000以上の攻撃に革命チェンジ。生徒会の「ドラゴンが出た時」と極限ファイナル革命が誘発する", () => {
+    const { g, s, p0, battle, hand } = setup([GYAI, ASH, DOGI, DARK], { battle: [GYAI, ASH, DARK], hand: [DOGI] });
+    const [gyai, , dark] = battle as [number, number, number];
+    s.phase = "attack";
+    s.players[1].hand = s.players[1].deck.splice(0, 2);
+    g.step({ type: "attack", attacker: dark, target: "player" });
+    expect(revChangeCandidates(s, 0, dark)).toEqual([]); // ダークマスターズ: 闇・7000
+    resolveAll(g, s);
+    while (s.phase !== "attack" && s.phase !== "effect") {
+      if (s.phase === "block") g.step({ type: "noBlock" });
+      else if (s.phase === "breakShield") g.step({ type: "breakShield", index: 0 });
+      else if (s.phase === "trigger") g.step({ type: "doneTriggers" });
+      else break;
+      resolveAll(g, s);
+    }
+    const handBefore = p0.hand.length;
+    g.step({ type: "attack", attacker: gyai, target: "player" });
+    expect(s.phase).toBe("revChange");
+    g.step({ type: "revChange", iid: hand[0]! });
+    resolveAll(g, s);
+    expect(p0.battle.some((c) => c.iid === hand[0])).toBe(true);
+    expect(p0.hand).toContain(gyai);
+    expect(p0.hand.length).toBe(handBefore - 1 + 1 + 1); // -ドギラゴン +ギャイ +アーシュのドロー
+    expect(s.playerLocks.some((l) => l.player === 0 && l.kind === "cannotLose")).toBe(true);
+    expect(s.playerLocks.some((l) => l.player === 0 && l.kind === "creaturesStay")).toBe(true);
+    expect(s.finalRevolutionUsed[0]).toBe(true);
+  });
+
+  it("ドギラゴン逆: 自分のターンの終わりに2枚マナ加速し、手札かマナからコスト合計7以下のクリーチャーを2体まで出す", () => {
+    const { g, s, p0, hand, manaCards } = setup([DOGI, ASH, SUZU], { battle: [DOGI], hand: [ASH], manaCards: [SUZU], mana: 2 });
+    const manaBefore = p0.mana.length;
+    g.step({ type: "endMain" });
+    g.step({ type: "endAttack" });
+    resolveAll(g, s, (cands) => cands.find((c) => c === hand[0] || c === manaCards[0]) ?? cands[0]!);
+    expect(p0.battle.some((c) => c.iid === hand[0])).toBe(true);
+    expect(p0.battle.some((c) => c.iid === manaCards[0])).toBe(true);
+    expect(p0.mana.length).toBe(manaBefore + 2 - 1);
+    expect(cardCount(p0)).toBe(20);
+  });
+
+  it("極限ファイナル革命: ゲーム中1度だけ。相手の効果で自分のクリーチャーは離れない", () => {
+    const { g, s, p0, battle } = setup([DOGI, DOGI], { hand: [DOGI, DOGI], mana: 8 });
+    recolor(s, ["光", "自然"]);
+    const [d1, d2] = p0.hand as [number, number];
+    void battle;
+    g.step({ type: "summon", iid: d1 });
+    resolveAll(g, s);
+    expect(s.playerLocks.filter((l) => l.kind === "creaturesStay").length).toBe(1);
+    p0.mana.forEach((m) => (m.tapped = false));
+    g.step({ type: "summon", iid: d2 });
+    resolveAll(g, s);
+    expect(s.playerLocks.filter((l) => l.kind === "creaturesStay").length).toBe(1);
+    expect((g as unknown as { staysByLock(ctl: number, iid: number): boolean }).staysByLock(1, d1)).toBe(true);
+    expect((g as unknown as { staysByLock(ctl: number, iid: number): boolean }).staysByLock(0, d1)).toBe(false);
   });
 });

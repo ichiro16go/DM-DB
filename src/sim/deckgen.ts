@@ -119,6 +119,8 @@ export const ABILITY_SCORE: Record<AbilityKind, number | ((a: Ability) => number
   rainbowManaFor: 1,
   gyakutenCast: 2,
   ninjaStrike: 2.5,
+  oppFreePlaySummon: 2,
+  oppCannotAttackPlayerEnteredTurn: 2,
 };
 
 /**
