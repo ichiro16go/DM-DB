@@ -251,6 +251,36 @@ describe.skipIf(!hasDb)("アナカラー生徒会 (u-a6370880)", () => {
     expect(s.delayedPayments).toEqual([]);
   });
 
+  it("深淵の逆転撃: G-NEO や EXライフで1度残っても、パワー0以下のままなので続けて破壊される", () => {
+    for (const kind of ["G-NEO", "EXライフ"] as const) {
+      const { g, s, p0, hand } = setup([GYAKUTEN], { hand: [GYAKUTEN], mana: 3 });
+      recolor(s, ["闇"]);
+      const [atk] = toOpponentMain(g, s) as [number];
+      const p1 = s.players[1];
+      const attacker = p1.battle.find((c) => c.iid === atk)!;
+      const extra = p1.deck.shift()!; // the card under the G-NEO / the EXライフ shield
+      if (kind === "G-NEO") {
+        s.instances[atk]!.card = loadDbCard("轟く邪道 レッドゾーン");
+        attacker.under = [extra];
+      } else {
+        s.instances[atk]!.card = vanilla("ex", ["火"], 2, 5000, [{ kind: "exLife" }]);
+        attacker.exShield = extra;
+        p1.shields.push(extra);
+      }
+      const shields = p0.shields.length;
+      g.step({ type: "endMain" });
+      g.step({ type: "attack", attacker: atk, target: "player" });
+      resolveAll(g, s);
+      expect(s.phase).toBe("counter");
+      g.step({ type: "useCounter", iid: hand[0]! });
+      resolveAll(g, s);
+      expect(p1.battle.some((c) => c.iid === atk), kind).toBe(false);
+      expect(p1.graveyard, kind).toEqual(expect.arrayContaining([atk, extra]));
+      expect(p0.shields.length).toBe(shields); // the attack ended
+      expect(cardCount(p1)).toBe(20);
+    }
+  });
+
   it("深淵の逆転撃: 支払えなければゲームに負ける／クリーチャーへの攻撃には使えない", () => {
     const { g, s, p0, hand } = setup([GYAKUTEN], { hand: [GYAKUTEN], mana: 3 });
     recolor(s, ["火"]); // no darkness: the cost cannot be paid

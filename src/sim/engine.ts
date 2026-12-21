@@ -492,11 +492,18 @@ export class Game {
     }
   }
 
-  /** State-based rule: any battle-zone creature whose current power is <= 0 is destroyed. */
+  /**
+   * State-based rule: any battle-zone creature whose current power is <= 0 is destroyed. Checked again until none is
+   * left: a creature that stayed by a replacement (G-NEO進化, EXライフ…) still has power <= 0 and is destroyed again.
+   * Each replacement uses something up, so this ends; the cap only guards against an endless loop.
+   */
   private checkZeroPower() {
     const s = this.state;
-    for (const p of [0, 1] as PlayerId[]) {
-      const dead = s.players[p].battle.filter((c) => isCreatureOnBoard(s, c) && currentPower(s, c.iid, false) <= 0).map((c) => c.iid);
+    for (let round = 0; round < 100 && !this.over; round++) {
+      const dead = ([0, 1] as PlayerId[]).flatMap((p) =>
+        s.players[p].battle.filter((c) => isCreatureOnBoard(s, c) && currentPower(s, c.iid, false) <= 0).map((c) => c.iid),
+      );
+      if (dead.length === 0) return;
       for (const iid of dead) this.destroy(iid);
     }
   }
