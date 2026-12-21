@@ -140,13 +140,12 @@ function ownStatic<K extends import("./abilities.js").AbilityKind>(
 
 /**
  * 流星アーシュ: シンパシー granted to `card` in `p`'s hand — 1 less per own `per` (e.g. ドラゴン) creature.
- * The same granted シンパシー from several sources is one ability, so it is counted once.
+ * Every source grants its own シンパシー and they add up: 2 アーシュ (both ドラゴン) make a card cost 2 × 2 = 4 less.
  */
 function grantedSympathy(s: GameState, p: PlayerId, races: readonly string[] | undefined): number {
   const grants = ownStatic(s, p, "grantSympathy").filter((a) => hasRace(races, a.race));
-  const pers = [...new Set(grants.map((a) => a.per))];
   let total = 0;
-  for (const per of pers) {
+  for (const { per } of grants) {
     total += s.players[p].battle.filter((c) => isCreatureOnBoard(s, c) && hasRace(activeCard(s, c.iid).races, per)).length;
   }
   return total;

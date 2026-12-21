@@ -156,11 +156,16 @@ describe.skipIf(!hasDb)("アナカラー生徒会 (u-a6370880)", () => {
     expect(effectiveCreaturePayment(s, 0, s.instances[suzuId]!.card).cost).toBe(4);
   });
 
-  it("流星アーシュ: シンパシーは複数のアーシュでも重ならず、コストは1未満にならない", () => {
-    const { s, hand } = setup([ASH, ASH, ASH, ASH, SUZU], { battle: [ASH, ASH, ASH, ASH], hand: [SUZU] });
-    expect(effectiveCreaturePayment(s, 0, s.instances[hand[0]!]!.card).cost).toBe(1); // 4 - 4 dragons → min 1
-    s.players[0].battle = s.players[0].battle.slice(0, 2);
-    expect(effectiveCreaturePayment(s, 0, s.instances[hand[0]!]!.card).cost).toBe(2); // 2 アーシュ: 4 - 2 (not 4 - 4)
+  it("流星アーシュ: シンパシーはアーシュの数だけ重複し、コストは1未満にならない", () => {
+    const { s, hand } = setup([ASH, ASH, SUZU, GYAI, DOGI], { battle: [ASH, ASH], hand: [SUZU, GYAI, DOGI] });
+    const costOf = (iid: number) => effectiveCreaturePayment(s, 0, s.instances[iid]!.card).cost;
+    const [suzuId, gyaiId, dogiId] = hand as [number, number, number];
+    // 2 アーシュ × 2 dragons = 4 less
+    expect(costOf(gyaiId)).toBe(1); // 5 - 4
+    expect(costOf(suzuId)).toBe(1); // 4 - 4 → min 1
+    expect(costOf(dogiId)).toBe(s.instances[dogiId]!.card.cost); // not 生徒会組
+    s.players[0].battle = s.players[0].battle.slice(0, 1);
+    expect(costOf(gyaiId)).toBe(4); // 1 アーシュ × 1 dragon
   });
 
   it("流星アーシュ: ドラゴンではないクリーチャーは出たターンに攻撃できない（自分のクリーチャーも）", () => {
