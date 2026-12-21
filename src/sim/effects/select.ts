@@ -81,20 +81,23 @@ export function matchesFilter(
   if (f.costOverOwnerMana && card.cost <= s.players[owner].mana.length) return false;
   if (f.costUnderOwnerMana && card.cost >= s.players[owner].mana.length) return false;
   if (zone === "battle") {
-    const c = s.players[owner].battle.find((x) => x.iid === iid)!;
-    if (isSealed(c)) return false;
-    if (f.enteredThisTurn && c.enteredTurn !== s.turn) return false;
-    if (f.tapped !== undefined && c.tapped !== f.tapped) return false;
-    const power = currentPower(s, iid, false);
+    const c = s.players[owner].battle.find((x) => x.iid === iid);
+    const parent = c ? null : s.players[owner].battle.find((x) => x.under?.includes(iid));
+    const host = c ?? parent;
+    if (!host) return false;
+    if (isSealed(host)) return false;
+    if (f.enteredThisTurn && host.enteredTurn !== s.turn) return false;
+    if (f.tapped !== undefined && host.tapped !== f.tapped) return false;
+    const power = c ? currentPower(s, iid, false) : card.power;
     if (f.maxPower !== undefined && power > f.maxPower) return false;
     if (f.minPower !== undefined && power < f.minPower) return false;
-    if (choosing && owner !== chooser && isProtected(s, c)) return false; // 相手に選ばれない (選ぶ効果のみ)
-    if (choosing && owner !== chooser && lacksCards(activeCard(s, iid), c)) return false; // モモキングダムX
+    if (choosing && owner !== chooser && isProtected(s, host)) return false; // 相手に選ばれない (選ぶ効果のみ)
+    if (choosing && owner !== chooser && lacksCards(activeCard(s, host.iid), host)) return false; // モモキングダムX
     if (
       choosing &&
       owner !== chooser &&
       isSpellEffect &&
-      (has(activeCard(s, iid), "untargetableByOppSpell") || s.modifiers.some((m) => m.iid === iid && m.kind === "untargetableByOppSpell"))
+      (has(activeCard(s, host.iid), "untargetableByOppSpell") || s.modifiers.some((m) => m.iid === host.iid && m.kind === "untargetableByOppSpell"))
     ) {
       return false;
     }
@@ -119,13 +122,20 @@ export function candidates(
   const f = sel.filter ?? {};
   const out: number[] = [];
   for (const p of owners) {
-    for (const iid of zoneCards(s, p, sel.zone)) {
+    const pool =
+      sel.zone === "battle" && sel.includeUnder
+        ? s.players[p].battle.flatMap((c) => [c.iid, ...(c.under ?? [])])
+        : zoneCards(s, p, sel.zone);
+    for (const iid of pool) {
       if (matchesFilter(s, iid, p, sel.zone, f, chooser, source, vars, choosing, isSpellEffect)) out.push(iid);
     }
   }
   if (choosing && sel.zone === "battle" && out.length > 1) {
-    // 対象誘導 (同期の妖精): when opponent chooses a creature, must choose a `mustBeChosen` creature if able
-    const forced = out.filter((iid) => s.instances[iid]!.owner !== chooser && has(activeCard(s, iid), "mustBeChosen"));
+    // 対象誘導 (同期の妖精): when opponent chooses a creature, must choose a `mustBeChosen` creature if able (top cards only)
+    const forced = out.filter((iid) => {
+      const owner = s.instances[iid]!.owner;
+      return owner !== chooser && s.players[owner].battle.some((c) => c.iid === iid) && has(activeCard(s, iid), "mustBeChosen");
+    });
     if (forced.length > 0) return forced;
   }
   if (f.lowestPower && sel.zone === "battle" && out.length > 0) {

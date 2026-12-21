@@ -1915,6 +1915,16 @@ table.ranking tr.clickable:hover td {
   background: #ede9fe;
   color: #5b21b6;
 }
+.sim-under-btn {
+  border: 1px solid #c4b5fd;
+  cursor: pointer;
+  font-family: inherit;
+  font-weight: 600;
+}
+.sim-under-btn:hover {
+  background: #ddd6fe;
+  border-color: #8b5cf6;
+}
 .sim-pill.pill-st {
   background: #fce7f3;
   color: #9d174d;

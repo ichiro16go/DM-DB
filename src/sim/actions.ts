@@ -49,6 +49,8 @@ export type Action =
   | { type: "noLeaveSave" }
   | { type: "pickEvoBase"; on: number }
   | { type: "noEvoBase" }
+  | { type: "fieldUnder"; field: number }
+  | { type: "noFieldUnder" }
   | { type: "useMugetsu"; iid: number }
   | { type: "doneMugetsu" }
   | { type: "useTrigger"; iid: number; as?: "creature" | "spell" }
@@ -58,6 +60,7 @@ export type Action =
   | { type: "yes" }
   | { type: "no" }
   | { type: "mode"; index: number }
+  | { type: "chooseNumber"; n: number }
   | { type: "pick"; iid: number }
   | { type: "donePicking" };
 
@@ -932,6 +935,12 @@ export function legalActions(s: GameState): Action[] {
       if (!mustEvolve(card) || out.length === 0) out.push({ type: "noEvoBase" });
       return out;
     }
+    case "fieldUnder": {
+      const pf = s.pendingFieldUnder[0];
+      if (!pf) return [];
+      const alive = pf.fields.filter((fid) => s.players[pf.player].battle.some((c) => c.iid === fid));
+      return [...alive.map((field): Action => ({ type: "fieldUnder", field })), { type: "noFieldUnder" }];
+    }
     case "mugetsu": {
       const pm = s.pendingMugetsu;
       if (!pm) return [{ type: "doneMugetsu" }];
@@ -1001,6 +1010,8 @@ export function legalActions(s: GameState): Action[] {
             { type: "mode", index: 0 },
             { type: "mode", index: 1 },
           ];
+        case "chooseNumber":
+          return pr.options.map((n): Action => ({ type: "chooseNumber", n }));
         case "pick": {
           const left = pr.candidates.filter((iid) => !pr.picked.includes(iid) && pickFitsBudget(s, pr, iid));
           const out: Action[] = pr.picked.length < pr.max ? left.map((iid): Action => ({ type: "pick", iid })) : [];

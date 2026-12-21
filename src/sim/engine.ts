@@ -121,6 +121,7 @@ export type Event =
   | { t: "ability"; player: PlayerId; source: number; spell: boolean; skipped?: boolean }
   | { t: "mode"; player: PlayerId; source: number; index: number }
   | { t: "move"; iid: number; to: MoveTo; reason: "destroy" | "effect"; on?: number }
+  | { t: "fieldUnder"; player: PlayerId; spell: number; field: number }
   | { t: "tap"; iid: number; tapped: boolean }
   | { t: "discard"; player: PlayerId; iid: number; random: boolean }
   | {
@@ -176,7 +177,11 @@ const emptyPlayer = (): PlayerState => ({
   chargesThisTurn: 0,
 });
 
-type Where = { player: PlayerId; zone: "deck" | "hand" | "mana" | "battle" | "shields" | "graveyard" | "hyperspatial" | "resolving" };
+type Where = {
+  player: PlayerId;
+  zone: "deck" | "hand" | "mana" | "battle" | "battleUnder" | "shields" | "graveyard" | "hyperspatial" | "resolving";
+  hostIid?: number;
+};
 
 export class Game {
   readonly state: GameState;
@@ -225,6 +230,7 @@ export class Game {
       pendingLeaveSaves: [],
       pendingBattle: null,
       pendingEvos: [],
+      pendingFieldUnder: [],
       pendingMugetsu: null,
       extraTurnQueue: [],
       inExtraTurn: false,
@@ -396,6 +402,8 @@ export class Game {
     for (const p of [0, 1] as PlayerId[]) {
       const pl = this.state.players[p];
       if (pl.battle.some((c) => c.iid === iid)) return { player: p, zone: "battle" };
+      const host = pl.battle.find((c) => c.under?.includes(iid));
+      if (host) return { player: p, zone: "battleUnder", hostIid: host.iid };
       if (pl.mana.some((m) => m.iid === iid)) return { player: p, zone: "mana" };
       for (const zone of ["hand", "shields", "graveyard", "hyperspatial", "deck", "resolving"] as const) if (pl[zone].includes(iid)) return { player: p, zone };
     }
@@ -407,6 +415,12 @@ export class Game {
     if (w.zone === "battle") {
       pl.battle = pl.battle.filter((c) => c.iid !== iid);
       this.state.modifiers = this.state.modifiers.filter((m) => m.iid !== iid); // leaving the battle zone ends its modifiers
+    } else if (w.zone === "battleUnder") {
+      const host = pl.battle.find((c) => c.iid === w.hostIid);
+      if (host?.under) {
+        host.under = host.under.filter((x) => x !== iid);
+        if (host.under.length === 0) host.under = undefined;
+      }
     } else if (w.zone === "mana") pl.mana = pl.mana.filter((m) => m.iid !== iid);
     else {
       pl[w.zone] = pl[w.zone].filter((x) => x !== iid);
@@ -614,14 +628,21 @@ export class Game {
       const base = idx >= 0 ? s.players[owner].battle[idx]! : null;
       if (base) {
         const under = [base.iid, ...(base.under ?? []), ...(opts?.under ?? [])];
+        const inheritedProtectedUntil = Math.max(protectedUntilTurn ?? 0, base.protectedUntilTurn ?? 0) || undefined;
         creature = {
           iid,
           tapped: base.tapped || enterTapped,
           enteredTurn: s.turn,
           under,
-          ...(protectedUntilTurn ? { protectedUntilTurn } : {}),
+          ...(inheritedProtectedUntil ? { protectedUntilTurn: inheritedProtectedUntil } : {}),
+          ...(base.exShield !== undefined ? { exShield: base.exShield } : {}),
+          ...(base.seals?.length ? { seals: base.seals.slice() } : {}),
         };
         s.players[owner].battle[idx] = creature;
+        // 進化元に与えられていた継続的効果（パワー修正・攻撃不可・SA付与など）は進化クリーチャーに引き継ぐ
+        for (const m of s.modifiers) {
+          if (m.iid === base.iid) m.iid = iid;
+        }
         if (s.pendingAttack?.attacker === base.iid) s.pendingAttack.attacker = iid;
       } else {
         creature = {
@@ -815,7 +836,16 @@ export class Game {
         this.onShieldAdded(owner);
         break;
       case "battle": {
-        const fromZone: Zone = w.zone === "shields" ? "shield" : w.zone === "resolving" ? "hand" : w.zone === "hyperspatial" ? "graveyard" : w.zone;
+        const fromZone: Zone =
+          w.zone === "shields"
+            ? "shield"
+            : w.zone === "resolving"
+              ? "hand"
+              : w.zone === "hyperspatial"
+                ? "graveyard"
+                : w.zone === "battleUnder"
+                  ? "battle"
+                  : w.zone;
         const asSummon = !!opts?.asSummon;
         const bases = evoTargets(s, owner, card);
         if (bases.length > 0 && !this.enterReplacement(owner, iid, { summoned: asSummon, fromZone })) {
@@ -837,7 +867,9 @@ export class Game {
         break;
       }
     }
-    for (const u of leavingUnder) this.putIntoZone(s.instances[u]!.owner, u, actualTo === "battle" ? "graveyard" : actualTo);
+    // フィールド（卍 新世壊 卍等）がバトルゾーンを離れた時、移動先にかかわらず下にあったカードはすべて墓地に置かれる
+    const underTo: MoveTo = leavingCard.type === "field" || actualTo === "battle" ? "graveyard" : actualTo;
+    for (const u of leavingUnder) this.putIntoZone(s.instances[u]!.owner, u, underTo);
     for (const sl of leavingSeals) this.putIntoZone(s.instances[sl]!.owner, sl, "graveyard");
     if (w.zone !== "resolving") this.emit({ t: "move", iid, to: actualTo, reason });
     if (w.zone === "shields") {
@@ -1192,6 +1224,25 @@ export class Game {
         s.decider = pe.player;
         return;
       }
+      // Pending 卍 新世壊 卍 choice after resolving a 魔導具 spell
+      while (s.pendingFieldUnder.length > 0) {
+        const pf = s.pendingFieldUnder[0]!;
+        const alive = pf.fields.filter((fid) => s.players[pf.player].battle.some((c) => c.iid === fid));
+        if (alive.length === 0 || this.locate(pf.spellIid)?.zone !== "resolving") {
+          s.pendingFieldUnder.shift();
+          if (this.locate(pf.spellIid)?.zone === "resolving") {
+            const sf = spellFaceOf(cardOf(s, pf.spellIid));
+            const isCharger = sf ? sf.abilities.some((x) => x.kind === "charger") : false;
+            this.move(pf.spellIid, isCharger ? "mana" : "graveyard");
+          }
+          this.afterSpellResolved(pf.player, pf.spellIid);
+          continue;
+        }
+        pf.fields = alive;
+        s.phase = "fieldUnder";
+        s.decider = pf.player;
+        return;
+      }
       // Pending battle redirect choices (e.g. 銀河竜 ゴルファンタジスタ)
       if (s.pendingBattle) {
         s.phase = "battleRedirect";
@@ -1319,36 +1370,40 @@ export class Game {
     const f = s.exec!;
     s.exec = null;
     if (skipped) this.emit({ t: "ability", player: f.ability.controller, source: f.ability.source, spell: f.ability.spell, skipped: true });
-    // a cast spell is put into the graveyard after resolving (チャージャー: mana / 卍 新世壊 卍: under field + 1 draw / toDeckBottom: deck bottom)
+    // a cast spell is put into the graveyard after resolving (チャージャー: mana / 卍 新世壊 卍: optional under field + 1 draw / toDeckBottom: deck bottom)
     if (f.ability.spell) {
       const ctl = f.ability.controller;
       const sf = spellFaceOf(cardOf(s, f.ability.source));
       if (f.ability.toDeckBottom) {
         this.move(f.ability.source, "deckBottom");
+        this.afterSpellResolved(ctl, f.ability.source);
       } else {
-        // 卍 新世壊 卍: put own 魔導具 spell under field instead of graveyard and draw 1
-        const underField = sf?.races?.length
-          ? s.players[ctl].battle
-              .filter((c) => isElementActive(c) && activeCard(s, c.iid).abilities.some((a) => a.kind === "fieldUnderOnCast" && hasRace(sf.races, a.race)))
-              .sort((a, b) => (a.under?.length ?? 0) - (b.under?.length ?? 0))[0]
-          : undefined;
-        if (underField && this.locate(f.ability.source)?.zone === "resolving") {
-          const w = this.locate(f.ability.source)!;
-          this.removeFrom(w, f.ability.source);
-          underField.under = [...(underField.under ?? []), f.ability.source];
-          if (s.players[ctl].deck.length > 0) this.draw(ctl);
-        } else {
-          const isCharger = sf ? sf.abilities.some((x) => x.kind === "charger") : false;
-          this.move(f.ability.source, isCharger ? "mana" : "graveyard");
+        // 卍 新世壊 卍: may put own 魔導具 spell under field instead of graveyard and draw 1
+        const underFields = sf?.races?.length
+          ? s.players[ctl].battle.filter(
+              (c) => isElementActive(c) && activeCard(s, c.iid).abilities.some((a) => a.kind === "fieldUnderOnCast" && hasRace(sf.races, a.race)),
+            )
+          : [];
+        if (underFields.length > 0 && this.locate(f.ability.source)?.zone === "resolving") {
+          s.pendingFieldUnder.push({ player: ctl, spellIid: f.ability.source, fields: underFields.map((c) => c.iid) });
+          return;
         }
+        const isCharger = sf ? sf.abilities.some((x) => x.kind === "charger") : false;
+        this.move(f.ability.source, isCharger ? "mana" : "graveyard");
+        this.afterSpellResolved(ctl, f.ability.source);
       }
-      // 自分が呪文を唱えた時 (クロカミ等)
-      for (const c of s.players[ctl].battle) this.queueTriggers(c.iid, "ownSpellCast");
-      this.onCardPlayed(ctl);
-      // 夢幻無月の門: own 魔導具 spell cast
-      if (sf && hasRace(sf.races, "魔導具")) {
-        s.continuations.push({ k: "mugetsuCheck", player: ctl, trigger: "madoguPlay" });
-      }
+    }
+  }
+
+  private afterSpellResolved(ctl: PlayerId, spellIid: number) {
+    const s = this.state;
+    const sf = spellFaceOf(cardOf(s, spellIid));
+    // 自分が呪文を唱えた時 (クロカミ等)
+    for (const c of s.players[ctl].battle) this.queueTriggers(c.iid, "ownSpellCast");
+    this.onCardPlayed(ctl);
+    // 夢幻無月の門: own 魔導具 spell cast
+    if (sf && hasRace(sf.races, "魔導具")) {
+      s.continuations.push({ k: "mugetsuCheck", player: ctl, trigger: "madoguPlay" });
     }
   }
 
@@ -1652,6 +1707,7 @@ export class Game {
         s.pendingLeaveSaves = [];
         s.pendingBattle = null;
         s.pendingEvos = [];
+        s.pendingFieldUnder = [];
         s.pendingMugetsu = null;
         s.continuations = [{ k: "nextTurn" }];
         return "wait";
@@ -1892,22 +1948,14 @@ export class Game {
       }
       case "declareCostDestroyLock": {
         const opp = other(ctl);
-        // AI policy: the cost that destroys the most opponent elements (ties: the higher cost)
-        const counts = new Map<number, number>();
+        const optionSet = new Set<number>([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
         for (const c of s.players[opp].battle) {
           if (!isElementActive(c)) continue;
-          const cost = cardOf(s, c.iid).cost;
-          counts.set(cost, (counts.get(cost) ?? 0) + 1);
+          optionSet.add(cardOf(s, c.iid).cost);
         }
-        const best = [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
-        const n = best ? best[0] : 0;
-        this.emit({ t: "declareNumber", player: ctl, n });
-        for (const c of s.players[opp].battle.slice()) {
-          if (this.locate(c.iid)?.zone === "battle" && cardOf(s, c.iid).cost === n && !this.staysByLock(ctl, c.iid)) this.destroy(c.iid);
-        }
-        s.playerLocks.push({ player: opp, kind: "cannotPlayCost", cost: n, expires: this.expiry(ctl, st.until) });
-        this.emit({ t: "lock", player: opp, kind: "cannotPlayCost" });
-        return "done";
+        const options = [...optionSet].sort((a, b) => a - b);
+        s.prompt = { type: "chooseNumber", player: ctl, options, what: "declareCostDestroyLock" };
+        return "wait";
       }
       case "ifManaAllRace": {
         const mana = s.players[ctl].mana;
@@ -2768,10 +2816,14 @@ export class Game {
         const enteredCost = cardOf(s, a.iid).cost;
         const ownerMana = me.mana.length;
         for (const oc of opp.battle) {
-          for (const ab of activeCard(s, oc.iid).abilities) {
+          if (isSealed(oc)) continue;
+          const ocUnder = oc.under ?? [];
+          const ocAbils = [...activeCard(s, oc.iid).abilities, ...ocUnder.flatMap((u) => hyperSoulAbilities(cardOf(s, u)))];
+          for (const ab of ocAbils) {
             if (ab.kind === "triggered" && ab.when === "oppEnter") {
               if (ab.costOverMana && enteredCost <= ownerMana) continue;
               if (ab.oppTurnOnly && s.active !== p) continue;
+              if (ab.fromNonHandOnly) continue;
               s.queue.push({
                 id: s.nextAbilityId++,
                 controller: other(p),
@@ -2945,6 +2997,32 @@ export class Game {
         if (pe.triggerBonus) {
           s.queue.push({ id: s.nextAbilityId++, controller: pe.player, source: pe.iid, spell: false, optional: false, effect: pe.triggerBonus });
         }
+        return this.pump();
+      }
+      case "fieldUnder":
+      case "noFieldUnder": {
+        if (s.phase !== "fieldUnder" || s.pendingFieldUnder.length === 0) return bad("not in fieldUnder step");
+        const pf = s.pendingFieldUnder[0]!;
+        if (a.type === "fieldUnder") {
+          const target = s.players[pf.player].battle.find((c) => c.iid === a.field);
+          if (!target || !pf.fields.includes(a.field)) return bad("invalid fieldUnder target");
+          s.pendingFieldUnder.shift();
+          const w = this.locate(pf.spellIid);
+          if (w && w.zone === "resolving") {
+            this.removeFrom(w, pf.spellIid);
+            target.under = [...(target.under ?? []), pf.spellIid];
+            this.emit({ t: "fieldUnder", player: pf.player, spell: pf.spellIid, field: a.field });
+            if (s.players[pf.player].deck.length > 0) this.draw(pf.player);
+          }
+        } else {
+          s.pendingFieldUnder.shift();
+          if (this.locate(pf.spellIid)?.zone === "resolving") {
+            const sf = spellFaceOf(cardOf(s, pf.spellIid));
+            const isCharger = sf ? sf.abilities.some((x) => x.kind === "charger") : false;
+            this.move(pf.spellIid, isCharger ? "mana" : "graveyard");
+          }
+        }
+        this.afterSpellResolved(pf.player, pf.spellIid);
         return this.pump();
       }
       case "useMugetsu": {
@@ -3165,6 +3243,24 @@ export class Game {
         f!.modes.push(a.index);
         this.emit({ t: "mode", player: f!.ability.controller, source: f!.ability.source, index: a.index });
         s.prompt = null;
+        return;
+      }
+      case "chooseNumber": {
+        if (pr.type !== "chooseNumber" || !f || !pr.options.includes(a.n)) bad("invalid number choice");
+        const st = f.steps?.[f.pc];
+        if (st?.op !== "declareCostDestroyLock") bad("unexpected chooseNumber");
+        const ctl = f.ability.controller;
+        const opp = other(ctl);
+        const n = a.n;
+        this.emit({ t: "declareNumber", player: ctl, n });
+        for (const c of s.players[opp].battle.slice()) {
+          if (this.locate(c.iid)?.zone === "battle" && cardOf(s, c.iid).cost === n && !this.staysByLock(ctl, c.iid)) this.destroy(c.iid);
+        }
+        s.playerLocks.push({ player: opp, kind: "cannotPlayCost", cost: n, expires: this.expiry(ctl, st.until) });
+        this.emit({ t: "lock", player: opp, kind: "cannotPlayCost" });
+        s.prompt = null;
+        f.pc += 1;
+        f.answered = false;
         return;
       }
       case "pick": {

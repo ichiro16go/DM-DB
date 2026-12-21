@@ -61,6 +61,8 @@ export type Zone = "battle" | "hand" | "mana" | "graveyard" | "handOrGrave" | "h
 export interface Selector {
   zone: Zone;
   owner: "self" | "opponent" | "any";
+  /** バトルゾーンのカード指定除去: エレメントの下にあるカード（新世壊の下・進化元等）も選択対象に含める */
+  includeUnder?: boolean;
   filter?: {
     type?: "creature" | "spell";
     /** any of these card types (「クリーチャーまたはタマシード」, 「デモニオ」 = creature or tamaseed) */
@@ -188,7 +190,6 @@ export type Step = (
   | { op: "protectCreatures"; until: Until }
   /**
    * ファイナル革命 (オーパーツ銃): 数字を1つ選び、そのコストの相手のエレメントをすべて破壊し、`until` まで相手はそのコストのカードを実行できない.
-   * The number is chosen by the engine (AI policy): the cost that destroys the most opponent elements.
    */
   | { op: "declareCostDestroyLock"; until: Until }
   /** 「自分のマナゾーンにあるカードがすべて<race>・カードなら、」: end the effect otherwise */

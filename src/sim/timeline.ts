@@ -17,7 +17,7 @@ import { spellFaceOf, type SimCard } from "./cards.js";
 import { Game, type Event } from "./engine.js";
 import { createEventFormatter, modeTextOf } from "./log.js";
 import type { GameRecord } from "./runner.js";
-import { activeCard, cardOf, cloneState, type GameState, type Phase, type PlayerId } from "./state.js";
+import { activeCard, cardOf, cloneState, isElementActive, other, type GameState, type Phase, type PlayerId } from "./state.js";
 
 export const PHASE_LABEL: Record<Phase, string> = {
   charge: "マナチャージ",
@@ -34,6 +34,7 @@ export const PHASE_LABEL: Record<Phase, string> = {
   sBack: "S・バック選択",
   leaveSave: "身代わり破壊選択",
   evoBase: "進化元選択",
+  fieldUnder: "フィールドの下に置く選択",
   mugetsu: "無月の門",
   trigger: "S・トリガー",
   effect: "効果解決",
@@ -206,6 +207,14 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
       const pe = s.pendingEvos[0];
       return pe ? `進化せずに出す ${nameOf(s, pe.iid)}` : "進化せずに出す";
     }
+    case "fieldUnder": {
+      const pf = s.pendingFieldUnder[0];
+      const fieldC = pf ? s.players[pf.player].battle.find((c) => c.iid === a.field) : undefined;
+      const underLen = fieldC?.under?.length ?? 0;
+      return `${nameOf(s, a.field)} の下に置く（現在${underLen}枚・1ドロー）`;
+    }
+    case "noFieldUnder":
+      return "下に置かず墓地に置く";
     case "useMugetsu":
       return `無月の門で召喚 ${nameOf(s, a.iid)}`;
     case "doneMugetsu":
@@ -231,6 +240,14 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
       const text = srcCard ? modeTextOf(srcCard, a.index) : `モード ${a.index + 1}`;
       return `モード ${a.index + 1}：${text}`;
     }
+    case "chooseNumber": {
+      if (s.prompt?.type === "chooseNumber" && s.prompt.what === "declareCostDestroyLock") {
+        const opp = other(s.prompt.player);
+        const hits = s.players[opp].battle.filter((c) => isElementActive(c) && cardOf(s, c.iid).cost === a.n).length;
+        return hits > 0 ? `数字 ${a.n} を選ぶ（${hits}体破壊）` : `数字 ${a.n} を選ぶ`;
+      }
+      return `数字 ${a.n} を選ぶ`;
+    }
     case "pick": {
       if (opts?.hideHiddenFor !== undefined && s.prompt?.type === "pick" && !s.prompt.reveal) {
         const viewer = opts.hideHiddenFor;
@@ -244,6 +261,9 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
         if (pl.deck.includes(a.iid)) return "山札のカードを選択";
         if (owner !== viewer && pl.hand.includes(a.iid)) return "相手の手札から選択";
       }
+      const owner = s.instances[a.iid]!.owner;
+      const host = s.players[owner].battle.find((c) => c.under?.includes(a.iid));
+      if (host) return `対象を選択 ${nameOf(s, a.iid)}（${nameOf(s, host.iid)}の下）`;
       return `対象を選択 ${nameOf(s, a.iid)}`;
     }
     case "donePicking":
@@ -353,7 +373,11 @@ export function describeCurrentResolution(s: GameState): ResolutionContext | nul
             ? `実行するモードを選んでください（残り ${pr.left} 回${pr.repeat ? "・重複可" : ""}）`
             : pr.type === "choosePlayer"
               ? "対象のプレイヤーを選んでください（1: 自分 / 2: 相手）"
-              : describePickPrompt(s, pr);
+              : pr.type === "chooseNumber"
+                ? pr.what === "declareCostDestroyLock"
+                  ? "宣言する数字（コスト）を1つ選んでください（同コストの相手エレメント全破壊＋次の自分のターン初めまで相手は実行不可）"
+                  : "数字を1つ選んでください"
+                : describePickPrompt(s, pr);
       return { title, detail, cardText, queueCount: s.queue.length };
     }
     case "revChange": {
@@ -375,6 +399,18 @@ export function describeCurrentResolution(s: GameState): ResolutionContext | nul
         title: `進化元選択：${nameOf(s, pe.iid)}`,
         detail: "どのクリーチャーの上に重ねて出すか選んでください",
         cardText: cardOf(s, pe.iid).text,
+      };
+    }
+    case "fieldUnder": {
+      const pf = s.pendingFieldUnder[0];
+      if (!pf) return null;
+      const spellCard = cardOf(s, pf.spellIid);
+      const sf = spellFaceOf(spellCard);
+      const spellName = sf ? sf.name : spellCard.name;
+      return {
+        title: `フィールドの下に置く選択：《${spellName}》`,
+        detail: "墓地に置くかわりにフィールドの下に置くか選んでください（下に置くと1枚ドロー）",
+        cardText: pf.fields[0] !== undefined ? cardOf(s, pf.fields[0]).text : undefined,
       };
     }
     case "leaveSave": {

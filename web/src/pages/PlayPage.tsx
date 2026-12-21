@@ -38,6 +38,12 @@ function activeLocksFor(s: GameState, p: PlayerId): string[] {
   if (s.playerLocks.some((l) => l.player === p && l.kind === "cannotCastSpells")) {
     out.push("呪文を唱えられません（呪文ロック効果中）");
   }
+  for (const l of s.playerLocks) {
+    if (l.player === p && l.kind === "cannotPlayCost" && l.cost !== undefined) {
+      const msg = `コスト${l.cost}のカードを実行できません（ファイナル革命ロック中）`;
+      if (!out.includes(msg)) out.push(msg);
+    }
+  }
   const opp = s.players[p === 0 ? 1 : 0];
   for (const c of opp.battle) {
     const card = activeCard(s, c.iid);
@@ -77,6 +83,7 @@ const PASS_TYPES = new Set<Action["type"]>([
   "noSBack",
   "noLeaveSave",
   "noEvoBase",
+  "noFieldUnder",
   "doneTriggers",
   "donePicking",
   "no",
