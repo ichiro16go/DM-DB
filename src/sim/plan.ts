@@ -23,7 +23,8 @@ export type CardRole =
   | "reactive_meta"  // Situational meta or counter creature (avoid premature bare play)
   | "cheat_engine"   // Non-summon/cost-cheating payoff (hold when opponent has cheat-hate meta)
   | "lock_finisher"  // Trigger/spell/cheat lock piece used to safely close out vs counter decks
-  | "finisher";      // Primary win-condition threat
+  | "finisher"       // Primary win-condition threat
+  | "counter_hold";  // Free counter used from hand on the opponent's turn (逆転撃 / ニンジャ・ストライク / ガイアッシュ): keep `keepInHand` copies, do not play them in the main phase
 
 export interface CardPlanRule {
   /** Exact or substring match against card.name */
@@ -37,6 +38,8 @@ export interface CardPlanRule {
   holdUntilTurn?: number;
   /** Prioritize playing this card up to this turn */
   preferEarlyUntilTurn?: number;
+  /** counter_hold: hold only while the opponent shows non-summon / cost-free plays (ガイアッシュ・カイザー's trigger condition) */
+  holdOnlyVsFreePlay?: boolean;
 }
 
 export interface OniGoalConfig {
@@ -60,7 +63,9 @@ export interface DeckPlan {
   /** Core civilizations to establish early in mana */
   requiredCivs?: Civ[];
   /** High-level deck posture */
-  style: "oni_aggro" | "tempo_beat" | "balanced";
+  style: "oni_aggro" | "tempo_beat" | "balanced" | "control";
+  /** Eval bonus per own face-up G城 still in the shield zone (control decks that keep ハッスル・キャッスル) */
+  faceUpShieldBonus?: number;
   /** Shield threshold at which to race aggressively */
   aggressiveAtShields?: number;
   /**
@@ -198,6 +203,9 @@ export function evaluatePlanBonus(s: GameState, me: PlayerId, plan: DeckPlan): n
   const oppPl = s.players[opp];
   let bonus = 0;
 
+  // 0. Face-up G城 kept in the shield zone (meta piece / control)
+  if (plan.faceUpShieldBonus) bonus += pl.faceUpShields.length * plan.faceUpShieldBonus;
+
   // 1. Key-card hand retention bonus (capped per rule)
   const handCounts = new Map<string, number>();
   for (const iid of pl.hand) {
@@ -314,7 +322,38 @@ export const PLAN_LEASE_BIKE: DeckPlan = {
   ],
 };
 
+/**
+ * アナカラー生徒会 (利用者の大局観, 2026-12-21):
+ * ハッスル・キャッスルを盾に残すコントロール。蒼斬丸・逆転撃・G・ストライクで攻撃をいなし、
+ * ガイアッシュ・カイザー（相手のタダ出しに反応）→ ドギラゴン逆のカウンターで決める。
+ * 自分からはジャヴェール／ギャイ（マッハファイター）→ ドギラゴン逆・オーパーツ銃の革命チェンジで動く。
+ * ドギラゴン逆はギャイでマナから回収できるので手札に固定しない（光の色にもなる）。
+ */
+export const PLAN_ANACOLOR_SEITOKAI: DeckPlan = {
+  id: "anacolor-seitokai",
+  name: "アナカラー生徒会",
+  targetMana: 7,
+  chargeIfHandAtLeast: 5,
+  requiredCivs: ["水", "闇", "自然", "光"],
+  style: "control",
+  aggressiveAtShields: 2,
+  faceUpShieldBonus: 0.12,
+  cards: [
+    { name: "我竜塔第七層 ハッスル・キャッスル", roles: ["early"], preferEarlyUntilTurn: 5 },
+    { name: "邪幽 ジャヴェール / 「ヤベーのを見たいか？」", roles: ["early"], preferEarlyUntilTurn: 2 },
+    { name: "流星アーシュ＜私が主役⁉＞", roles: ["early"], preferEarlyUntilTurn: 4 },
+    { name: "熊田すず＜わらわは天才！＞", roles: ["early"], preferEarlyUntilTurn: 5 },
+    { name: "深淵の逆転撃", roles: ["counter_hold", "key_keep"], keepInHand: 2, handBonus: 0.25 },
+    { name: "切札混成 光隼 蒼斬丸", roles: ["counter_hold", "key_keep"], keepInHand: 1, handBonus: 0.25 },
+    { name: "流星のガイアッシュ・カイザー", roles: ["counter_hold"], keepInHand: 1, holdOnlyVsFreePlay: true, handBonus: 0.15 },
+    { name: "烈しき切札 ドギラゴン逆", roles: ["finisher"] },
+    { name: "完璧団長 オーパーツ銃", roles: ["finisher"] },
+  ],
+};
+
 export const BUILTIN_DECK_PLANS: Record<string, DeckPlan> = {
+  "anacolor-seitokai": PLAN_ANACOLOR_SEITOKAI,
+  アナカラー生徒会: PLAN_ANACOLOR_SEITOKAI,
   "akakuro-jaoumon": PLAN_AKAKURO_JAOUMON,
   "赤黒邪王門": PLAN_AKAKURO_JAOUMON,
   "lease-bike": PLAN_LEASE_BIKE,
@@ -331,6 +370,7 @@ export function resolveDeckPlan(hint?: string, cardNames?: string[]): DeckPlan |
   }
   if (cardNames) {
     if (cardNames.some((n) => n.includes("百鬼の邪王門"))) return PLAN_AKAKURO_JAOUMON;
+    if (cardNames.some((n) => n.includes("地封院ギャイ")) && cardNames.some((n) => n.includes("流星アーシュ"))) return PLAN_ANACOLOR_SEITOKAI;
     if (cardNames.some((n) => n.includes("キユリのASMラジオ")) && cardNames.some((n) => n.includes("轟く邪道 レッドゾーン"))) {
       return PLAN_LEASE_BIKE;
     }

@@ -20,6 +20,7 @@ export type Action =
   | { type: "summon"; iid: number; mana?: number[]; on?: number; bad?: boolean; sacrifices?: number[]; shields?: number }
   | { type: "summonFromMana"; iid: number; source: number; mana?: number[]; on?: number }
   | { type: "summonFromHyperspatial"; iid: number; mana?: number[]; on?: number }
+  | { type: "abyssRush"; iid: number; mana?: number[] }
   | { type: "pandoraShift"; iid: number; mana?: number[] }
   | { type: "cast"; iid: number; mana?: number[]; bads?: boolean }
   | { type: "playCastle"; iid: number; mana?: number[] }
@@ -102,7 +103,13 @@ export function planPayment(s: GameState, mana: ManaSlot[], card: FacePayment): 
   return used.size === card.cost ? [...used] : null;
 }
 
-function staticCostReduction(s: GameState, p: PlayerId, races: readonly string[] | undefined, cardType: "creature" | "spell" | "any"): number {
+function staticCostReduction(
+  s: GameState,
+  p: PlayerId,
+  races: readonly string[] | undefined,
+  cardType: "creature" | "spell" | "any",
+  cost?: number,
+): number {
   let total = 0;
   for (const c of s.players[p].battle) {
     if (isSealed(c)) continue;
@@ -110,11 +117,44 @@ function staticCostReduction(s: GameState, p: PlayerId, races: readonly string[]
       if (a.kind !== "costReduce") continue;
       if (a.cardType !== "any" && a.cardType !== cardType) continue;
       if (a.race && !hasRace(races, a.race)) continue;
+      if (a.minCost !== undefined && (cost ?? 0) < a.minCost) continue;
       total += a.amount;
     }
   }
   return total;
 }
+
+/** Active (unsealed) abilities of `kind` on `p`'s battle-zone elements. */
+function ownStatic<K extends import("./abilities.js").AbilityKind>(
+  s: GameState,
+  p: PlayerId,
+  kind: K,
+): Extract<import("./abilities.js").Ability, { kind: K }>[] {
+  const out: Extract<import("./abilities.js").Ability, { kind: K }>[] = [];
+  for (const c of s.players[p].battle) {
+    if (!isElementActive(c)) continue;
+    for (const a of activeCard(s, c.iid).abilities) if (a.kind === kind) out.push(a as Extract<import("./abilities.js").Ability, { kind: K }>);
+  }
+  return out;
+}
+
+/**
+ * 流星アーシュ: シンパシー granted to `card` in `p`'s hand — 1 less per own `per` (e.g. ドラゴン) creature.
+ * The same granted シンパシー from several sources is one ability, so it is counted once.
+ */
+function grantedSympathy(s: GameState, p: PlayerId, races: readonly string[] | undefined): number {
+  const grants = ownStatic(s, p, "grantSympathy").filter((a) => hasRace(races, a.race));
+  const pers = [...new Set(grants.map((a) => a.per))];
+  let total = 0;
+  for (const per of pers) {
+    total += s.players[p].battle.filter((c) => isCreatureOnBoard(s, c) && hasRace(activeCard(s, c.iid).races, per)).length;
+  }
+  return total;
+}
+
+/** 地封院ギャイ: `p` may tap mana as if it had every civilization when playing a card of these races. */
+export const rainbowManaFor = (s: GameState, p: PlayerId, races: readonly string[] | undefined) =>
+  ownStatic(s, p, "rainbowManaFor").some((a) => hasRace(races, a.race));
 
 /** Total ササゲール value on a battle-zone element `iid` (including 鬼タイム ササゲール when active). */
 export function sasageruValue(s: GameState, iid: number): number {
@@ -158,7 +198,7 @@ export function effectiveCreaturePayment(
     }
   }
   const base = creaturePayment(card);
-  let discount = staticCostReduction(s, p, card.races, "creature");
+  let discount = staticCostReduction(s, p, card.races, "creature", base.cost);
   for (const a of card.abilities) {
     if (a.kind === "selfCostReduce") {
       if (a.when === "graveNonCreatureCount") {
@@ -185,23 +225,27 @@ export function effectiveCreaturePayment(
     if (d.civs && !d.civs.some((c) => base.civs.includes(c))) continue;
     discount += d.amount;
   }
-  if (discount <= 0) return base;
-  return { cost: Math.max(1, base.cost - discount), civs: base.civs };
+  if (s.players[p].hand.some((iid) => cardOf(s, iid) === card)) discount += grantedSympathy(s, p, card.races);
+  // 地封院ギャイ: every mana card counts as every civilization, so no civilization is required
+  const civs = rainbowManaFor(s, p, card.races) ? [] : base.civs;
+  if (discount <= 0) return { cost: base.cost, civs };
+  return { cost: Math.max(1, base.cost - discount), civs };
 }
 
 /** Spell payment for `sf` by `p` after static cost reductions and optional B・A・D・S (minimum cost 1). */
 export function effectiveSpellPayment(s: GameState, p: PlayerId, sf: SimSpellFace, opts?: { bads?: boolean }): FacePayment {
-  let discount = staticCostReduction(s, p, sf.races, "spell");
+  let discount = staticCostReduction(s, p, sf.races, "spell", sf.cost);
   if (opts?.bads) {
     for (const a of sf.abilities) if (a.kind === "bads") discount += a.amount;
   }
-  if (discount <= 0) return { cost: sf.cost, civs: sf.civs };
-  return { cost: Math.max(1, sf.cost - discount), civs: sf.civs };
+  const civs = rainbowManaFor(s, p, sf.races) ? [] : sf.civs;
+  if (discount <= 0) return { cost: sf.cost, civs };
+  return { cost: Math.max(1, sf.cost - discount), civs };
 }
 
 /** Payment for playing a G城 / field / tamaseed `card` by `p`. */
 export function effectiveCastlePayment(s: GameState, p: PlayerId, card: SimCard): FacePayment {
-  const discount = staticCostReduction(s, p, card.races, "any");
+  const discount = staticCostReduction(s, p, card.races, "any", card.cost);
   const civs = card.creatureCivs ?? card.civs;
   if (discount <= 0) return { cost: card.cost, civs };
   return { cost: Math.max(1, card.cost - discount), civs };
@@ -287,6 +331,8 @@ export function revChangeCandidates(s: GameState, p: PlayerId, attackerIid: numb
     if (!rc || rc.kind !== "revChange") continue;
     if (rc.minCost !== undefined && atk.cost < rc.minCost) continue;
     if (rc.race && !hasRace(atk.races, rc.race)) continue;
+    if (rc.civs && !rc.civs.some((civ) => atk.civs.includes(civ))) continue;
+    if (rc.minPower !== undefined && currentPower(s, attackerIid, false) < rc.minPower) continue;
     seen.add(c.id);
     out.push(iid);
   }
@@ -390,6 +436,8 @@ export function effectiveHas(s: GameState, iid: number, kw: GrantedKeyword): boo
       }
     }
   }
+  // 熊田すず: 自分の生徒会組すべてに「スレイヤー」を与える
+  if (ownStatic(s, owner, "auraGrant").some((a) => a.grants.includes(kw) && a.races.some((r) => hasRace(card.races, r)))) return true;
   if (s.players[owner].shields.length === 0) {
     for (const a of card.abilities) {
       if (a.kind === "rev0Static" && a.grants?.includes(kw)) return true;
@@ -453,6 +501,34 @@ export function canUseOniEndCast(s: GameState, p: PlayerId, iid: number): boolea
   return ab.requiredManaCivs.every((civ) => mana.some((m) => cardOf(s, m.iid).civs.includes(civ)));
 }
 
+/** ファイナル革命 (オーパーツ銃): `p` cannot use (実行) cards of this cost now. */
+export const costLocked = (s: GameState, p: PlayerId, cost: number) =>
+  s.playerLocks.some((l) => l.player === p && l.kind === "cannotPlayCost" && l.cost === cost);
+
+export type CounterKind = "oniEnd" | "gyakuten" | "ninja";
+
+/**
+ * How `p` may use hand card `iid` in the counter step of the current attack (it must have been in hand at the declaration):
+ *   - oniEnd: 鬼エンド casting (百鬼の邪王門 等), either player
+ *   - gyakuten: 逆転撃 — the defender, when the attack targets the player, once per attack
+ *   - ninja: ニンジャ・ストライク — the defender with enough mana (and the civilizations for ウラ), once per attack
+ */
+export function counterKind(s: GameState, p: PlayerId, iid: number): CounterKind | null {
+  const pa = s.pendingAttack;
+  if (!pa || pa.cancelled || !pa.handAtDeclare[p].includes(iid) || !s.players[p].hand.includes(iid)) return null;
+  if (canUseOniEndCast(s, p, iid)) return "oniEnd";
+  if (p === s.active) return null;
+  const card = cardOf(s, iid);
+  const sf = spellFaceOf(card);
+  if (!pa.gyakutenUsed && pa.target === "player" && sf && sf.abilities.some((a) => a.kind === "gyakutenCast") && !spellsLocked(s, p, sf)) return "gyakuten";
+  const ns = card.type === "creature" ? card.abilities.find((a) => a.kind === "ninjaStrike") : undefined;
+  if (!pa.ninjaUsed && ns && ns.kind === "ninjaStrike" && !creatureLimitReached(s, p) && !costLocked(s, p, card.cost)) {
+    const mana = s.players[p].mana;
+    if (mana.length >= ns.mana && ns.civs.every((civ) => mana.some((m) => cardOf(s, m.iid).civs.includes(civ)))) return "ninja";
+  }
+  return null;
+}
+
 /** Cards in `p`'s hand that can S・バック by discarding `shieldIid` (deduplicated by card id). */
 export function sBackCandidates(s: GameState, p: PlayerId, shieldIid: number): number[] {
   const shieldCard = cardOf(s, shieldIid);
@@ -512,6 +588,7 @@ export function spellsLocked(s: GameState, p: PlayerId, spellOrCost?: SimSpellFa
     }
   }
   if (s.playerLocks.some((l) => l.player === p && l.kind === "cannotCastSpells")) return true;
+  if (spellCost !== undefined && costLocked(s, p, spellCost)) return true;
   const opp = other(p);
   for (const c of s.players[opp].battle) {
     if (isSealed(c)) continue;
@@ -584,6 +661,8 @@ export function attackTargets(s: GameState, c: Creature): ("player" | number)[] 
   if (lacksCards(card, c)) return [];
   const ignoreLock = s.players[s.active].battle.some((b) => isElementActive(b) && has(activeCard(s, b.iid), "ignoreCannotAttack"));
   if (c.tapped || cannotAttackAny(card) || (!ignoreLock && hasMod(s, c.iid, "cannotAttack"))) return [];
+  // ミラクルステラ: 「このターン、相手のクリーチャーは攻撃できない」 (a lock from the opponent's card)
+  if (!ignoreLock && s.playerLocks.some((l) => l.player === s.active && l.kind === "cannotAttack")) return [];
   // ～進封せし大悪魔～: 相手のクリーチャーは出たターン、攻撃できない
   if (
     !ignoreLock &&
@@ -591,6 +670,13 @@ export function attackTargets(s: GameState, c: Creature): ("player" | number)[] 
     s.players[other(s.active)].battle.some((b) => isElementActive(b) && has(activeCard(s, b.iid), "oppCannotAttackEnteredTurn"))
   ) {
     return [];
+  }
+  // 流星アーシュ: ドラゴンではないクリーチャーは、出たターンに攻撃できない (both players; own source is not ignored)
+  if (c.enteredTurn === s.turn) {
+    const locks = ([s.active, other(s.active)] as PlayerId[]).flatMap((p) =>
+      p !== s.active && ignoreLock ? [] : ownStatic(s, p, "enteredCannotAttackUnlessRace"),
+    );
+    if (locks.some((a) => !hasRace(card.races, a.race))) return [];
   }
   const sick = isSick(s, c);
   const condSa = card.abilities.some((a) => {
@@ -606,7 +692,9 @@ export function attackTargets(s: GameState, c: Creature): ("player" | number)[] 
   const mach = has(card, "machFighter") && sick;
   if (sick && !speed && !mach) return [];
   const out: ("player" | number)[] = [];
-  if ((!sick || speed) && !cannotAttackPlayer(card)) out.push("player");
+  // 流星のガイアッシュ・カイザー: 相手のクリーチャーは、出たターンに自分を攻撃できない
+  const noPlayerThisTurn = !ignoreLock && c.enteredTurn === s.turn && ownStatic(s, other(s.active), "oppCannotAttackPlayerEnteredTurn").length > 0;
+  if ((!sick || speed) && !cannotAttackPlayer(card) && !noPlayerThisTurn) out.push("player");
   const untappedOk = mach || (has(card, "canAttackUntapped") && !sick);
   for (const t of s.players[other(s.active)].battle) {
     if (!isCreatureOnBoard(s, t)) continue;
@@ -680,7 +768,7 @@ export function legalActions(s: GameState): Action[] {
         .sort((a, b) => b.val - a.val);
       for (const iid of sameCardOnce(me.hand)) {
         const c = cardOf(s, iid);
-        if (!limitCreatures && c.type === "creature") {
+        if (!limitCreatures && c.type === "creature" && !costLocked(s, s.active, c.cost)) {
           const basePay = effectiveCreaturePayment(s, s.active, c);
           const evos = evoTargets(s, s.active, c);
           const pushSummon = (opts?: { bad?: boolean; sacrifices?: number[]; shields?: number }) => {
@@ -723,10 +811,10 @@ export function legalActions(s: GameState): Action[] {
             }
           }
         }
-        if (c.type === "gCastle" && planPayment(s, me.mana, effectiveCastlePayment(s, s.active, c)) !== null) {
+        if (c.type === "gCastle" && !costLocked(s, s.active, c.cost) && planPayment(s, me.mana, effectiveCastlePayment(s, s.active, c)) !== null) {
           out.push({ type: "playCastle", iid });
         }
-        if ((c.type === "field" || c.type === "tamaseed") && planPayment(s, me.mana, effectiveCastlePayment(s, s.active, c)) !== null) {
+        if ((c.type === "field" || c.type === "tamaseed") && !costLocked(s, s.active, c.cost) && planPayment(s, me.mana, effectiveCastlePayment(s, s.active, c)) !== null) {
           out.push({ type: "playElement", iid });
         }
         const sf = spellFaceOf(c);
@@ -743,6 +831,14 @@ export function legalActions(s: GameState): Action[] {
         const psPay = pandoraShiftPayment(c);
         if (psPay && planPayment(s, me.mana, psPay) !== null) {
           out.push({ type: "pandoraShift", iid });
+        }
+      }
+      // アビスラッシュ: summon from the graveyard (邪幽 ジャヴェール)
+      if (!limitCreatures) {
+        for (const iid of sameCardOnce(me.graveyard)) {
+          const c = cardOf(s, iid);
+          if (c.type !== "creature" || !has(c, "abyssRush") || costLocked(s, s.active, c.cost) || mustEvolve(c)) continue;
+          if (planPayment(s, me.mana, effectiveCreaturePayment(s, s.active, c)) !== null) out.push({ type: "abyssRush", iid });
         }
       }
       // Summon from hyperspatial zone (e.g. 超次元の王家)
@@ -810,7 +906,7 @@ export function legalActions(s: GameState): Action[] {
       const declaredHand = s.pendingAttack?.handAtDeclare[s.decider] ?? [];
       const out: Action[] = [];
       for (const iid of sameCardOnce(dec.hand.filter((x) => declaredHand.includes(x)))) {
-        if (canUseOniEndCast(s, s.decider, iid)) out.push({ type: "useCounter", iid });
+        if (counterKind(s, s.decider, iid)) out.push({ type: "useCounter", iid });
       }
       out.push({ type: "doneCounter" });
       return out;

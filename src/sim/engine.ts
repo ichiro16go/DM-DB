@@ -20,6 +20,8 @@ import {
   attackTargets,
   blockersFor,
   canUseOniEndCast,
+  counterKind,
+  costLocked,
   creatureLimitReached,
   currentPower,
   dddCandidates,
@@ -93,11 +95,13 @@ export type Event =
       fromHyperspatial?: boolean;
       mugetsu?: boolean;
       invasion?: boolean;
+      ninja?: boolean;
+      abyssRush?: boolean;
     }
   | { t: "pandoraShift"; player: PlayerId; iid: number; mana: number[] }
   | { t: "seal"; iid: number; count: number; unseal?: boolean }
   | { t: "skipTurn"; player: PlayerId }
-  | { t: "cast"; player: PlayerId; iid: number; mana: number[]; free: boolean; reason?: "trigger" | "oniEnd" | "mlb" | "mekraid" | "effect" }
+  | { t: "cast"; player: PlayerId; iid: number; mana: number[]; free: boolean; reason?: "trigger" | "oniEnd" | "mlb" | "mekraid" | "effect" | "gyakuten" | "smash" }
   | { t: "playCastle"; player: PlayerId; iid: number; mana: number[] }
   | { t: "playElement"; player: PlayerId; iid: number; mana: number[] }
   | { t: "revChange"; player: PlayerId; from: number; to: number }
@@ -135,7 +139,9 @@ export type Event =
       plus?: number;
     }
   | { t: "hyper"; iid: number }
-  | { t: "lock"; player: PlayerId; kind: "cannotCastSpells" | "attackBlockLimit" | "cannotLose" }
+  | { t: "lock"; player: PlayerId; kind: "cannotCastSpells" | "attackBlockLimit" | "cannotLose" | "cannotAttack" | "attackCancelled" | "creaturesStay" | "cannotPlayCost" }
+  | { t: "delayedPayment"; player: PlayerId; mana: number[] }
+  | { t: "declareNumber"; player: PlayerId; n: number }
   | { t: "extraTurn"; player: PlayerId }
   | { t: "costDiscount"; player: PlayerId; amount: number; civs?: Civ[] }
   | { t: "pass"; player: PlayerId; phase: "charge" | "main" | "attack" }
@@ -214,6 +220,7 @@ export class Game {
       modifiers: [],
       playerLocks: [],
       costDiscounts: [],
+      delayedPayments: [],
       pendingSBacks: [],
       pendingLeaveSaves: [],
       pendingBattle: null,
@@ -232,6 +239,9 @@ export class Game {
       blocksThisTurn: [0, 0],
       manaSummonUsedThisTurn: [],
       finalDeclarationUsed: [false, false],
+      finalRevolutionUsed: [false, false],
+      finalRevolutionTurn: [-1, -1],
+      freePlayThisTurn: [false, false],
       mugetsu99Used: [false, false],
       chain: 0,
       attackedThisTurn: false,
@@ -269,6 +279,8 @@ export class Game {
   }
 
   private emit(e: Event) {
+    // 流星のガイアッシュ・カイザー: a spell cast without paying (tapping mana)
+    if (e.t === "cast" && e.free) this.state.freePlayThisTurn[e.player] = true;
     if (this.recordEvents) this.events.push(e);
   }
 
@@ -560,7 +572,12 @@ export class Game {
    * and opponent's 「相手のクリーチャーが出た時」 abilities.
    * Returns false if a replacement effect redirected it to mana or graveyard instead.
    */
-  private enter(owner: PlayerId, iid: number, on?: number, opts?: { summoned?: boolean; tapped?: boolean; fromZone?: Zone; under?: number[] }): boolean {
+  private enter(
+    owner: PlayerId,
+    iid: number,
+    on?: number,
+    opts?: { summoned?: boolean; tapped?: boolean; fromZone?: Zone; under?: number[]; paid?: boolean },
+  ): boolean {
     const s = this.state;
     const card = cardOf(s, iid);
     const isCreature = card.type === "creature";
@@ -576,6 +593,8 @@ export class Game {
       return false;
     }
     const opp = other(owner);
+    // 流星のガイアッシュ・カイザー: put out without tapping mana
+    if (isCreature && !opts?.paid) s.freePlayThisTurn[owner] = true;
     const oppBattleTap = s.players[opp].battle.some(
       (c) => isElementActive(c) && activeCard(s, c.iid).abilities.some((a) => a.kind === "oppEntersTapped" && a.battle && (!a.oniTime || isOniTime(s))),
     );
@@ -642,27 +661,8 @@ export class Game {
     // コマンド登場による封印解除
     if (isCreature) this.unsealOnCommand(owner, card);
     this.queueTriggers(iid, "enter", undefined, undefined, summoned);
-    // 自分の「自分の<種族>が出た時」トリガー (クリン・ラビィ等)
-    for (const mc of s.players[owner].battle) {
-      if (isSealed(mc)) continue;
-      for (const a of activeCard(s, mc.iid).abilities) {
-        if (a.kind === "triggered" && a.when === "ownEnter") {
-          if (a.triggerRace && !hasRace(card.races, a.triggerRace)) continue;
-          if (a.otherOnly && mc.iid === iid) continue;
-          if (a.oncePerTurn && s.oncePerTurnTriggered.includes(mc.iid)) continue;
-          if (a.oncePerTurn) s.oncePerTurnTriggered.push(mc.iid);
-          s.queue.push({
-            id: s.nextAbilityId++,
-            controller: owner,
-            source: mc.iid,
-            spell: false,
-            optional: a.optional,
-            effect: a.effect,
-            triggerTarget: iid,
-          });
-        }
-      }
-    }
+    if (summoned && isCreature) this.onCardPlayed(owner);
+    this.queueOwnEnter(owner, iid);
     // 夢幻無月の門: own 魔導具 creature entered
     if (isCreature && hasRace(card.races, "魔導具")) {
       s.continuations.push({ k: "mugetsuCheck", player: owner, trigger: "madoguPlay" });
@@ -850,6 +850,7 @@ export class Game {
       }
     }
     if (reason === "destroy" && w.zone === "battle") this.queueTriggers(iid, "destroyed", leavingCard, leavingUnder);
+    if (w.zone === "battle" && actualTo !== "battle") this.queueOwnLeave(owner, iid, leavingCard);
     // メガ・ラスト・バースト: leaving battle zone to hand/mana/graveyard → may cast spell face for free
     if (
       w.zone === "battle" &&
@@ -1019,6 +1020,18 @@ export class Game {
         if (a.oncePerTurn && s.oncePerTurnTriggered.includes(iid)) continue;
         if (a.oncePerGame === "finalDeclaration" && s.finalDeclarationUsed[owner]) continue;
         if (a.oncePerGame === "mugetsu99" && s.mugetsu99Used[owner]) continue;
+        // 極限ファイナル革命: 「このゲーム中に自分が他の『ファイナル革命』を使っていなければ」 (used when it triggers)
+        if (a.oncePerGame === "finalRevolution") {
+          if (s.finalRevolutionUsed[owner]) continue;
+          s.finalRevolutionUsed[owner] = true;
+          s.finalRevolutionTurn[owner] = s.turn;
+        }
+        // ファイナル革命: 「そのターンに他の『ファイナル革命』を使っていなければ」
+        if (a.oncePerGame === "finalRevolutionTurn") {
+          if (s.finalRevolutionTurn[owner] === s.turn) continue;
+          s.finalRevolutionUsed[owner] = true;
+          s.finalRevolutionTurn[owner] = s.turn;
+        }
         if (a.condition && !this.checkCondition(a.condition, owner, iid, a.conditionRace, a.conditionCiv, a.conditionCount)) continue;
         if (a.oncePerTurn) s.oncePerTurnTriggered.push(iid);
         s.queue.push({
@@ -1031,6 +1044,73 @@ export class Game {
           ...(a.oncePerGame ? { oncePerGame: a.oncePerGame } : {}),
         });
       }
+  }
+
+  /**
+   * 流星のガイアッシュ・カイザー: at the end of the opponent's turn, when they put out a creature or cast a spell without tapping
+   * mana and `p` has no creature of that name, `p` may summon one from hand for free.
+   */
+  private queueOppFreePlaySummon(p: PlayerId) {
+    const s = this.state;
+    if (!s.freePlayThisTurn[other(p)]) return;
+    const seen = new Set<string>();
+    for (const iid of s.players[p].hand) {
+      const c = cardOf(s, iid);
+      const ab = c.abilities.find((a) => a.kind === "oppFreePlaySummon");
+      if (!ab || ab.kind !== "oppFreePlaySummon" || seen.has(ab.name)) continue;
+      seen.add(ab.name);
+      if (s.players[p].battle.some((b) => cardOf(s, b.iid).name === ab.name)) continue;
+      s.queue.push({ id: s.nextAbilityId++, controller: p, source: iid, spell: false, optional: true, effect: [{ op: "toBattle", target: "self", asSummon: true }] });
+    }
+  }
+
+  /** 自分の「自分の<種族>が出た時」トリガー (クリン・ラビィ / 流星アーシュ等) for `iid` that just entered `owner`'s battle zone. */
+  private queueOwnEnter(owner: PlayerId, iid: number) {
+    const s = this.state;
+    const card = cardOf(s, iid);
+    for (const mc of s.players[owner].battle) {
+      if (isSealed(mc)) continue;
+      for (const a of activeCard(s, mc.iid).abilities) {
+        if (a.kind === "triggered" && a.when === "ownEnter") {
+          if (a.triggerRace && !hasRace(card.races, a.triggerRace)) continue;
+          if (a.otherOnly && mc.iid === iid) continue;
+          if (a.oncePerTurn && s.oncePerTurnTriggered.includes(mc.iid)) continue;
+          if (a.oncePerTurn) s.oncePerTurnTriggered.push(mc.iid);
+          s.queue.push({
+            id: s.nextAbilityId++,
+            controller: owner,
+            source: mc.iid,
+            spell: false,
+            optional: a.optional,
+            effect: a.effect,
+            triggerTarget: iid,
+          });
+        }
+      }
+    }
+  }
+
+  /** 「各ターンに1度、自分の<種族>が離れた時」 (邪幽 ジャヴェール): the leaving creature's own ability triggers too. */
+  private queueOwnLeave(owner: PlayerId, leftIid: number, leftCard: SimCard) {
+    const s = this.state;
+    const sources: [number, SimCard][] = [
+      ...s.players[owner].battle.filter((c) => !isSealed(c)).map((c): [number, SimCard] => [c.iid, activeCard(s, c.iid)]),
+      [leftIid, leftCard],
+    ];
+    for (const [src, card] of sources) {
+      for (const a of card.abilities) {
+        if (a.kind !== "triggered" || a.when !== "ownLeave") continue;
+        if (a.triggerRace && !hasRace(leftCard.races, a.triggerRace)) continue;
+        if (a.oncePerTurn && s.oncePerTurnTriggered.includes(src)) continue;
+        if (a.oncePerTurn) s.oncePerTurnTriggered.push(src);
+        s.queue.push({ id: s.nextAbilityId++, controller: owner, source: src, spell: false, optional: a.optional, effect: a.effect });
+      }
+    }
+  }
+
+  /** `p` used (実行) a card — summoned, cast, or played a G城 / field / tamaseed: the opponent's 「相手がカードを実行した時」 (ミラクルステラ). */
+  private onCardPlayed(p: PlayerId) {
+    for (const c of this.state.players[other(p)].battle) this.queueTriggers(c.iid, "oppCardPlayed");
   }
 
   /** 「自分の他の<文明>のクリーチャーが攻撃する時」 on `p`'s other creatures (悪名き侵略 レッドアウト). */
@@ -1097,7 +1177,7 @@ export class Game {
               s.queue.push({ id: s.nextAbilityId++, controller: pe.player, source: pe.iid, spell: false, optional: false, effect: pe.triggerBonus });
             }
           } else {
-            this.putIntoZone(pe.player, pe.iid, pe.fromZone === "deck" ? "deckBottom" : pe.fromZone === "handOrGrave" ? "graveyard" : pe.fromZone);
+            this.putIntoZone(pe.player, pe.iid, pe.fromZone === "deck" ? "deckBottom" : pe.fromZone === "handOrGrave" ? "graveyard" : pe.fromZone === "handOrMana" ? "mana" : pe.fromZone);
           }
           continue;
         }
@@ -1243,6 +1323,7 @@ export class Game {
       }
       // 自分が呪文を唱えた時 (クロカミ等)
       for (const c of s.players[ctl].battle) this.queueTriggers(c.iid, "ownSpellCast");
+      this.onCardPlayed(ctl);
       // 夢幻無月の門: own 魔導具 spell cast
       if (sf && hasRace(sf.races, "魔導具")) {
         s.continuations.push({ k: "mugetsuCheck", player: ctl, trigger: "madoguPlay" });
@@ -1343,6 +1424,14 @@ export class Game {
   private refs(f: ExecFrame, ref: string): number[] {
     if (ref === "self") return [f.ability.source];
     return f.vars[ref] ?? [];
+  }
+
+  /** 極限ファイナル革命: 「相手のカードの効果によって、自分のクリーチャーは離れない」 — `iid` is protected from an effect of `ctl`. */
+  private staysByLock(ctl: PlayerId, iid: number): boolean {
+    const s = this.state;
+    const w = this.locate(iid);
+    if (w?.zone !== "battle" || w.player === ctl) return false;
+    return s.playerLocks.some((l) => l.player === w.player && l.kind === "creaturesStay");
   }
 
   private expiry(controller: PlayerId, until: Until) {
@@ -1492,7 +1581,7 @@ export class Game {
         return "wait";
       }
       case "destroy":
-        for (const iid of this.refs(f, st.target)) this.destroy(iid);
+        for (const iid of this.refs(f, st.target)) if (!this.staysByLock(ctl, iid)) this.destroy(iid);
         return "done";
       case "toBattle": {
         for (const iid of this.refs(f, st.target)) {
@@ -1634,7 +1723,7 @@ export class Game {
         return "done";
       }
       case "toMana": {
-        for (const iid of this.refs(f, st.target)) this.move(iid, "mana", "effect", { tapped: st.tapped });
+        for (const iid of this.refs(f, st.target)) if (!this.staysByLock(ctl, iid)) this.move(iid, "mana", "effect", { tapped: st.tapped });
         return "done";
       }
       case "toHand":
@@ -1649,7 +1738,7 @@ export class Game {
             toShield: "shield",
           } as const
         )[st.op];
-        for (const iid of this.refs(f, st.target)) this.move(iid, to);
+        for (const iid of this.refs(f, st.target)) if (!this.staysByLock(ctl, iid)) this.move(iid, to);
         return "done";
       }
       case "tap":
@@ -1690,7 +1779,7 @@ export class Game {
         const spAb = sf.abilities.find((x) => x.kind === "spell");
         const spEff = spAb && spAb.kind === "spell" ? spAb.effect : [];
         s.spellsCastThisTurn[ctl] += 1;
-        this.emit({ t: "cast", player: ctl, iid: src, mana: [], free: true, reason: "mlb" });
+        this.emit({ t: "cast", player: ctl, iid: src, mana: [], free: true, reason: st.reason ?? "mlb" });
         if (Array.isArray(spEff)) {
           f.steps!.splice(f.pc, 1, ...spEff);
           return "again";
@@ -1744,7 +1833,14 @@ export class Game {
         f.steps!.splice(
           f.pc,
           1,
-          { op: "select", as, from: { zone: "hand", owner: st.player }, count: st.n, chooser: st.player === "opponent" ? "opponent" : "self" },
+          {
+            op: "select",
+            as,
+            from: { zone: "hand", owner: st.player },
+            count: st.n,
+            chooser: st.player === "opponent" ? "opponent" : "self",
+            ...(st.abortOnDecline ? { abortIfEmpty: true } : {}),
+          },
           { op: "toGraveyard", target: as },
         );
         return "again";
@@ -1766,6 +1862,55 @@ export class Game {
         }
         if (st.plus < 0) this.checkZeroPower();
         return "done";
+      case "cancelAttack": {
+        if (s.pendingAttack) {
+          s.pendingAttack.cancelled = true;
+          this.emit({ t: "lock", player: s.active, kind: "attackCancelled" });
+        }
+        return "done";
+      }
+      case "declareCostDestroyLock": {
+        const opp = other(ctl);
+        // AI policy: the cost that destroys the most opponent elements (ties: the higher cost)
+        const counts = new Map<number, number>();
+        for (const c of s.players[opp].battle) {
+          if (!isElementActive(c)) continue;
+          const cost = cardOf(s, c.iid).cost;
+          counts.set(cost, (counts.get(cost) ?? 0) + 1);
+        }
+        const best = [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+        const n = best ? best[0] : 0;
+        this.emit({ t: "declareNumber", player: ctl, n });
+        for (const c of s.players[opp].battle.slice()) {
+          if (this.locate(c.iid)?.zone === "battle" && cardOf(s, c.iid).cost === n && !this.staysByLock(ctl, c.iid)) this.destroy(c.iid);
+        }
+        s.playerLocks.push({ player: opp, kind: "cannotPlayCost", cost: n, expires: this.expiry(ctl, st.until) });
+        this.emit({ t: "lock", player: opp, kind: "cannotPlayCost" });
+        return "done";
+      }
+      case "ifManaAllRace": {
+        const mana = s.players[ctl].mana;
+        const ok = mana.length > 0 && mana.every((m) => {
+          const c = cardOf(s, m.iid);
+          return hasRace(c.races, st.race) || hasRace(c.spellFace?.races, st.race);
+        });
+        if (!ok) {
+          this.endExec();
+          return "wait";
+        }
+        return "done";
+      }
+      case "protectCreatures": {
+        s.playerLocks.push({ player: ctl, kind: "creaturesStay", expires: this.expiry(ctl, st.until) });
+        this.emit({ t: "lock", player: ctl, kind: "creaturesStay" });
+        return "done";
+      }
+      case "lockAttack": {
+        const targetPlayer = st.player === "opponent" ? other(ctl) : ctl;
+        s.playerLocks.push({ player: targetPlayer, kind: "cannotAttack", expires: this.expiry(ctl, st.until) });
+        this.emit({ t: "lock", player: targetPlayer, kind: "cannotAttack" });
+        return "done";
+      }
       case "costDiscount": {
         s.costDiscounts.push({
           player: ctl,
@@ -1961,6 +2106,7 @@ export class Game {
     s.attacksThisTurn = [0, 0];
     s.blocksThisTurn = [0, 0];
     s.manaSummonUsedThisTurn = [];
+    s.freePlayThisTurn = [false, false];
     this.emit({ t: "turn", turn: s.turn, player: p });
     // ガ・リュザーク: oppManaUntapLimit limits how many mana cards can untap at turn start
     let untapLimit = Infinity;
@@ -1994,6 +2140,18 @@ export class Game {
     for (const c of pl.battle) {
       if (s.modifiers.some((m) => m.iid === c.iid && m.kind === "skipUntap") || has(activeCard(s, c.iid), "noUntap")) continue;
       c.tapped = false;
+    }
+    // 逆転撃: 「次の自分のターンのはじめに[コスト]を支払う。支払えなければ、自分はゲームに負ける。」
+    const dues = s.delayedPayments.filter((d) => d.player === p);
+    s.delayedPayments = s.delayedPayments.filter((d) => d.player !== p);
+    for (const d of dues) {
+      const paid = planPayment(s, pl.mana, { cost: d.cost, civs: d.civs });
+      if (paid) {
+        for (const m of pl.mana) if (paid.includes(m.iid)) m.tapped = true;
+        this.emit({ t: "delayedPayment", player: p, mana: paid });
+      } else if (!s.playerLocks.some((l) => l.player === p && l.kind === "cannotLose") && !this.avoidLoss(p)) {
+        return this.finish(other(p), "unpaid");
+      }
     }
     for (const c of pl.battle) this.queueTriggers(c.iid, "turnStart");
     for (const c of s.players[other(p)].battle) this.queueTriggers(c.iid, "oppTurnStart");
@@ -2100,7 +2258,7 @@ export class Game {
       }
       case "counterStep": {
         const dec = s.players[c.player];
-        const canCounter = dec.hand.some((iid) => canUseOniEndCast(s, c.player, iid));
+        const canCounter = dec.hand.some((iid) => counterKind(s, c.player, iid) !== null);
         if (!canCounter) return false;
         s.phase = "counter";
         s.decider = c.player;
@@ -2110,7 +2268,7 @@ export class Game {
         const pa = s.pendingAttack!;
         const attackerHere = s.players[s.active].battle.some((c) => c.iid === pa.attacker);
         const targetHere = pa.target === "player" || s.players[other(s.active)].battle.some((c) => c.iid === pa.target);
-        if (!attackerHere || !targetHere) {
+        if (!attackerHere || !targetHere || pa.cancelled) {
           this.backToAttack(); // removed by an 「攻撃する時」 ability
           return false;
         }
@@ -2150,10 +2308,13 @@ export class Game {
       case "nextTurn": {
         // B・A・D / 蛮触礼亞: destroy creatures marked for end-of-turn destruction
         const toDestroy = s.modifiers.filter((m) => m.kind === "destroyAtEndOfTurn" && m.expires.turn <= s.turn).map((m) => m.iid);
+        const toDeckBottom = s.modifiers.filter((m) => m.kind === "deckBottomAtEndOfTurn" && m.expires.turn <= s.turn).map((m) => m.iid);
         s.modifiers = s.modifiers.filter((m) => !(m.expires.at === "end" && m.expires.turn <= s.turn)); // 「このターン」 ends
         s.playerLocks = s.playerLocks.filter((l) => !(l.expires.at === "end" && l.expires.turn <= s.turn));
         s.costDiscounts = s.costDiscounts.filter((d) => !(d.expires.at === "end" && d.expires.turn <= s.turn));
         for (const iid of toDestroy) this.destroy(iid);
+        for (const iid of toDeckBottom) if (this.locate(iid)?.zone === "battle") this.move(iid, "deckBottom");
+        if (this.over) return false;
         if (s.extraTurnQueue.length > 0) {
           const nextP = s.extraTurnQueue.shift()!;
           s.inExtraTurn = true;
@@ -2313,6 +2474,7 @@ export class Game {
         const sf = spellFaceOf(card);
         if (a.type === "summon") {
           if (card.type !== "creature") bad("not a creature");
+          if (costLocked(s, p, card.cost)) bad("that cost is locked");
           if (creatureLimitReached(s, p)) bad("creature limit reached");
           if (mustEvolve(card) && a.on === undefined) bad("evolution creature requires a base");
           if (a.on !== undefined && !evoTargets(s, p, card).includes(a.on)) bad("invalid evolution target");
@@ -2346,7 +2508,7 @@ export class Game {
           if (a.sacrifices?.length) {
             for (const sid of a.sacrifices) this.destroy(sid);
           }
-          const entered = this.enter(p, a.iid, a.on, { summoned: true, fromZone: "hand" });
+          const entered = this.enter(p, a.iid, a.on, { summoned: true, fromZone: "hand", paid: mana.length > 0 });
           if (entered) {
             this.emit({ t: "summon", player: p, iid: a.iid, mana, ...(a.on !== undefined ? { on: a.on } : {}) });
             if (a.bad) {
@@ -2386,6 +2548,7 @@ export class Game {
           this.emit({ t: "playCastle", player: p, iid: a.iid, mana });
           this.onShieldAdded(p);
           this.queueTriggers(a.iid, "enter");
+          this.onCardPlayed(p);
         } else {
           me.graveyard.push(a.iid);
           this.emit({ t: "move", iid: a.iid, to: "graveyard", reason: "effect" });
@@ -2404,6 +2567,7 @@ export class Game {
         me.hand = me.hand.filter((x) => x !== a.iid);
         const entered = this.enter(p, a.iid, undefined, { summoned: false, fromZone: "hand" });
         if (entered) this.emit({ t: "playElement", player: p, iid: a.iid, mana });
+        this.onCardPlayed(p);
         s.continuations.push({ k: "phase", phase: "main", decider: p });
         return this.pump();
       }
@@ -2428,7 +2592,7 @@ export class Game {
         me.mana = me.mana.filter((m) => m.iid !== a.iid);
         s.manaSummonUsedThisTurn.push(src.iid);
         s.costDiscounts = s.costDiscounts.filter((d) => !(d.once && d.player === p && (!d.civs || d.civs.some((c) => payment.civs.includes(c)))));
-        const entered = this.enter(p, a.iid, a.on, { summoned: true, fromZone: "mana" });
+        const entered = this.enter(p, a.iid, a.on, { summoned: true, fromZone: "mana", paid: paid.length > 0 });
         if (entered) this.emit({ t: "summon", player: p, iid: a.iid, mana: paid, ...(a.on !== undefined ? { on: a.on } : {}), fromMana: true });
         if (ms.bonusManaFromDeck) {
           for (let i = 0; i < ms.bonusManaFromDeck && !this.over; i++) {
@@ -2454,6 +2618,26 @@ export class Game {
         s.continuations.push({ k: "phase", phase: "main", decider: p });
         return this.pump();
       }
+      case "abyssRush": {
+        if (s.phase !== "main") bad("not in main phase");
+        if (creatureLimitReached(s, p)) bad("creature limit reached");
+        if (!me.graveyard.includes(a.iid)) bad("card not in graveyard");
+        const card = cardOf(s, a.iid);
+        if (card.type !== "creature" || !has(card, "abyssRush") || costLocked(s, p, card.cost)) bad("cannot アビスラッシュ");
+        const payment = effectiveCreaturePayment(s, p, card);
+        const mana = this.pay(p, payment, card.name, a.mana, bad);
+        me.graveyard = me.graveyard.filter((x) => x !== a.iid);
+        this.onGraveLeft(p);
+        const entered = this.enter(p, a.iid, undefined, { summoned: true, fromZone: "graveyard", paid: mana.length > 0 });
+        if (entered) {
+          this.emit({ t: "summon", player: p, iid: a.iid, mana, abyssRush: true });
+          // 「このターン、このクリーチャーはプレイヤーを攻撃でき、このターンの終わりに山札の下に置かれる」
+          s.modifiers.push({ iid: a.iid, kind: "speedAttacker", expires: { turn: s.turn, at: "end" } });
+          s.modifiers.push({ iid: a.iid, kind: "deckBottomAtEndOfTurn", expires: { turn: s.turn, at: "end" } });
+        }
+        s.continuations.push({ k: "phase", phase: "main", decider: p });
+        return this.pump();
+      }
       case "summonFromHyperspatial": {
         if (s.phase !== "main") bad("not in main phase");
         if (creatureLimitReached(s, p)) bad("creature limit reached");
@@ -2466,7 +2650,7 @@ export class Game {
         const mana = this.pay(p, payment, card.name, a.mana, bad);
         me.hyperspatial = me.hyperspatial.filter((x) => x !== a.iid);
         s.costDiscounts = s.costDiscounts.filter((d) => !(d.once && d.player === p && (!d.civs || d.civs.some((c) => payment.civs.includes(c)))));
-        const entered = this.enter(p, a.iid, a.on, { summoned: true, fromZone: "graveyard" });
+        const entered = this.enter(p, a.iid, a.on, { summoned: true, fromZone: "graveyard", paid: mana.length > 0 });
         if (entered) this.emit({ t: "summon", player: p, iid: a.iid, mana, ...(a.on !== undefined ? { on: a.on } : {}), fromHyperspatial: true });
         s.continuations.push({ k: "phase", phase: "main", decider: p });
         return this.pump();
@@ -2495,6 +2679,8 @@ export class Game {
         };
         this.queueTriggers(a.attacker, "attack");
         this.queueOwnOtherAttack(p, a.attacker);
+        // 相手のクリーチャーが攻撃する時 (蒼斬丸)
+        for (const oc of opp.battle) this.queueTriggers(oc.iid, "oppAttack");
         s.continuations.push({ k: "afterAttack" });
         s.continuations.push({ k: "counterStep", player: other(p) });
         s.continuations.push({ k: "counterStep", player: p });
@@ -2552,8 +2738,11 @@ export class Game {
         me.battle.push(newCreature);
         s.creaturesEnteredThisTurn[p] += 1;
         pa.attacker = a.iid;
+        s.freePlayThisTurn[p] = true;
         this.emit({ t: "revChange", player: p, from: oldAttacker, to: a.iid });
         this.queueTriggers(a.iid, "enter");
+        this.queueTriggers(a.iid, "revChangeEnter");
+        this.queueOwnEnter(p, a.iid);
         // Queue opponent's oppEnter triggers (non-summon, from hand)
         const enteredCost = cardOf(s, a.iid).cost;
         const ownerMana = me.mana.length;
@@ -2609,7 +2798,7 @@ export class Game {
         if (a.on !== undefined && !evoTargets(s, p, card).includes(a.on)) bad("invalid evolution target");
         const mana = this.pay(p, pay!, card.name, a.mana, bad);
         me.hand = me.hand.filter((x) => x !== a.iid);
-        const entered = this.enter(p, a.iid, a.on, { summoned: true, fromZone: "hand" });
+        const entered = this.enter(p, a.iid, a.on, { summoned: true, fromZone: "hand", paid: mana.length > 0 });
         if (entered) this.emit({ t: "summon", player: p, iid: a.iid, mana, ...(a.on !== undefined ? { on: a.on } : {}), ddd: true });
         if (s.pendingAttack) s.pendingAttack.declareSteps.unshift("ddd");
         return this.pump();
@@ -2622,9 +2811,26 @@ export class Game {
         if (s.phase !== "counter") bad("not in counter step");
         const dec = s.decider;
         const decPl = s.players[dec];
-        if (!decPl.hand.includes(a.iid) || !canUseOniEndCast(s, dec, a.iid)) bad("cannot use counter spell");
+        const kind = counterKind(s, dec, a.iid);
+        if (!kind) bad("cannot use counter spell");
         decPl.hand = decPl.hand.filter((x) => x !== a.iid);
-        if (cardOf(s, a.iid).type === "tamaseed") {
+        if (kind === "ninja") {
+          // ニンジャ・ストライク: summon for free; to the deck bottom at the end of the turn
+          s.pendingAttack!.ninjaUsed = true;
+          if (this.enter(dec, a.iid, undefined, { summoned: true, fromZone: "hand" })) {
+            this.emit({ t: "summon", player: dec, iid: a.iid, mana: [], ninja: true });
+            s.modifiers.push({ iid: a.iid, kind: "deckBottomAtEndOfTurn", expires: { turn: s.turn, at: "end" } });
+          }
+        } else if (kind === "gyakuten") {
+          // 逆転撃: cast for free now, pay at the start of the next own turn
+          s.pendingAttack!.gyakutenUsed = true;
+          const g = spellFaceOf(cardOf(s, a.iid))!.abilities.find((x) => x.kind === "gyakutenCast");
+          if (g && g.kind === "gyakutenCast") s.delayedPayments.push({ player: dec, cost: g.cost, civs: g.civs.slice() });
+          decPl.resolving.push(a.iid);
+          s.spellsCastThisTurn[dec] += 1;
+          this.emit({ t: "cast", player: dec, iid: a.iid, mana: [], free: true, reason: "gyakuten" });
+          this.queueSpell(dec, a.iid);
+        } else if (cardOf(s, a.iid).type === "tamaseed") {
           // 一王二命三眼槍の封: the tamaseed is put into the battle zone
           if (this.enter(dec, a.iid, undefined, { summoned: false, fromZone: "hand" })) this.emit({ t: "playElement", player: dec, iid: a.iid, mana: [] });
         } else {
@@ -2788,6 +2994,7 @@ export class Game {
         this.emit({ t: "pass", player: p, phase: "attack" });
         for (const c of me.battle) this.queueTriggers(c.iid, "turnEnd");
         for (const c of opp.battle) this.queueTriggers(c.iid, "oppTurnEnd");
+        this.queueOppFreePlaySummon(other(p));
         s.continuations.push({ k: "nextTurn" });
         s.continuations.push({ k: "mugetsuCheck", player: other(p), trigger: "eachTurnEnd" });
         s.continuations.push({ k: "mugetsuCheck", player: p, trigger: "eachTurnEnd" });

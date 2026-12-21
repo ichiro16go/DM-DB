@@ -106,6 +106,11 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
       const effCost = effectiveCreaturePayment(s, s.active, c).cost;
       return `超次元召喚 ${nameOf(s, a.iid)}（コスト${effCost}）`;
     }
+    case "abyssRush": {
+      const c = cardOf(s, a.iid);
+      const effCost = effectiveCreaturePayment(s, s.active, c).cost;
+      return `アビスラッシュ ${nameOf(s, a.iid)}（墓地から・コスト${effCost}）`;
+    }
     case "pandoraShift": {
       return `パンドラ・シフト ${nameOf(s, a.iid)}（超次元へ）`;
     }
@@ -266,6 +271,7 @@ function describePickPrompt(s: GameState, pr: Extract<NonNullable<GameState["pro
     const zoneLabel = {
       battle: "バトルゾーン",
       hand: "手札",
+      handOrMana: "手札かマナゾーン",
       mana: "マナゾーン",
       graveyard: "墓地",
       handOrGrave: "手札または墓地",
@@ -561,6 +567,24 @@ function shortTag(a: Ability): string | null {
       return `革命0`;
     case "rev0FreeSummon":
       return `革命0召喚`;
+    case "grantSympathy":
+      return `シンパシー付与`;
+    case "enteredCannotAttackUnlessRace":
+      return `${a.race}以外召喚酔い`;
+    case "auraGrant":
+      return `${a.races.join("/")}付与`;
+    case "rainbowManaFor":
+      return `全文明マナ`;
+    case "gyakutenCast":
+      return `逆転撃`;
+    case "ninjaStrike":
+      return `NS${a.mana}`;
+    case "oppFreePlaySummon":
+      return `タダ出し反応`;
+    case "oppCannotAttackPlayerEnteredTurn":
+      return `召喚酔い強制(自分)`;
+    case "abyssRush":
+      return `アビスラッシュ`;
     case "noUntap":
       return `アンタップしない`;
     case "sinkalize":

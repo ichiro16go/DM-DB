@@ -108,9 +108,43 @@ function isProtectedKeep(view: PlayerView, card: SimCard, plan?: DeckPlan): bool
   if (rule.roles.includes("lock_finisher") && opponentShowsCounterThreat(view)) {
     return handCopies(view, card.name) <= 1;
   }
-  if (!rule.roles.includes("key_keep")) return false;
+  if (!rule.roles.includes("key_keep") && !rule.roles.includes("counter_hold")) return false;
   const keep = rule.keepInHand ?? 1;
   return handCopies(view, card.name) <= keep;
+}
+
+/** counter_hold: keep this card in hand for its free use on the opponent's turn rather than playing it now. */
+function shouldHoldCounter(view: PlayerView, card: SimCard, plan?: DeckPlan): boolean {
+  const rule = findCardRule(plan, card);
+  if (!rule || !rule.roles.includes("counter_hold")) return false;
+  if (rule.holdOnlyVsFreePlay && !opponentShowsCheatThreat(view)) return false;
+  return handCopies(view, card.name) <= (rule.keepInHand ?? 1);
+}
+
+/** The strongest 革命チェンジ card in hand that `attacker` could change into (by power), or null. */
+function revChangeFor(view: PlayerView, attacker: SimCard): SimCard | null {
+  let best: SimCard | null = null;
+  for (const h of view.hand) {
+    const rc = h.card.abilities.find((a) => a.kind === "revChange");
+    if (!rc || rc.kind !== "revChange") continue;
+    if (rc.minCost !== undefined && attacker.cost < rc.minCost) continue;
+    if (rc.race && !(attacker.races ?? []).some((r) => r.includes(rc.race!))) continue;
+    if (rc.civs && !rc.civs.some((c) => attacker.civs.includes(c))) continue;
+    if (rc.minPower !== undefined && attacker.power < rc.minPower) continue;
+    if (!best || h.card.power > best.power) best = h.card;
+  }
+  return best;
+}
+
+/** ファイナル革命 (オーパーツ銃): how many opponent elements one declared cost would destroy at best. */
+function finalRevolutionHits(view: PlayerView, card: SimCard): number {
+  const fr = card.abilities.some(
+    (a) => a.kind === "triggered" && a.when === "revChangeEnter" && Array.isArray(a.effect) && a.effect.some((st) => st.op === "declareCostDestroyLock"),
+  );
+  if (!fr) return 0;
+  const counts = new Map<number, number>();
+  for (const c of view.opponent.battle) counts.set(c.card.cost, (counts.get(c.card.cost) ?? 0) + 1);
+  return Math.max(0, ...counts.values());
 }
 
 /** Whether a reactive meta creature should be held in hand rather than played prematurely. */
@@ -227,6 +261,8 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
               if (e && pointless(view, e)) return false;
               // Hold cheat-deployment spells (e.g. キユリのASMラジオ) when opponent has cheat-hate meta on board
               if (oppCheatMeta && hasCardRole(plan, c, "cheat_engine")) return false;
+              // Keep free counters (逆転撃) for the opponent's turn
+              if (shouldHoldCounter(view, c, plan)) return false;
               return true;
             })
             .sort((a, b) => {
@@ -252,8 +288,8 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
             );
           const summons = legal
             .filter(
-              (a): a is Extract<Action, { type: "summon" | "summonFromMana" | "summonFromHyperspatial" }> =>
-                a.type === "summon" || a.type === "summonFromMana" || a.type === "summonFromHyperspatial",
+              (a): a is Extract<Action, { type: "summon" | "summonFromMana" | "summonFromHyperspatial" | "abyssRush" }> =>
+                a.type === "summon" || a.type === "summonFromMana" || a.type === "summonFromHyperspatial" || a.type === "abyssRush",
             )
             .filter((a) => {
               const c = card(a.iid);
@@ -265,6 +301,8 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
               if (!c) return true;
               // Hold reactive meta creatures prematurely when no threat is visible
               if (shouldHoldReactiveMeta(view, c, plan)) return false;
+              // Keep free counters (ニンジャ・ストライク / ガイアッシュ) for the opponent's turn
+              if (shouldHoldCounter(view, c, plan)) return false;
               // Hold non-summon cheat-engine creatures (e.g. ピザスター) under opponent cheat-hate meta unless board is empty
               if (oppCheatMeta && hasCardRole(plan, c, "cheat_engine") && view.self.battle.length > 0) return false;
               return true;
@@ -291,7 +329,7 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
               (cb?.cost ?? 0) - (ca?.cost ?? 0) ||
               (cb ? cardScore(cb) : 0) - (ca ? cardScore(ca) : 0) ||
               sacA - sacB ||
-              Number(b.on !== undefined) - Number(a.on !== undefined)
+              Number("on" in b && b.on !== undefined) - Number("on" in a && a.on !== undefined)
             );
           })[0]!;
         }
@@ -304,7 +342,13 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
           // 「可能なら毎ターン攻撃する」 may leave no way to end the attack step: then attack with it
           const orAttack = () => first("endAttack") ?? attacks.sort((a, b) => atk(mine(b.attacker)) - atk(mine(a.attacker)))[0]!;
           if (attacks.length === 0) return first("endAttack") ?? legal.find((a) => a.type === "attack")!;
-          const mine = (iid: number) => view.self.battle.find((c) => c.iid === iid)!.card;
+          const mine0 = (iid: number) => view.self.battle.find((c) => c.iid === iid)!.card;
+          // 革命チェンジ: judge an attack by the creature it would change into (ジャヴェール／ギャイ → ドギラゴン逆)
+          const mine = (iid: number) => {
+            const m = mine0(iid);
+            const rc = revChangeFor(view, m);
+            return rc && atk(rc) > atk(m) ? rc : m;
+          };
           const theirs = (iid: number) => view.opponent.battle.find((c) => c.iid === iid)!.card;
           const face = attacks.filter((a) => a.target === "player");
 
@@ -357,7 +401,11 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
           if (rcs.length === 0) return first("noRevChange")!;
           const card = (iid: number) => view.hand.find((h) => h.iid === iid)!.card;
           const atkCard = view.attack?.attacker.card;
-          rcs.sort((a, b) => card(b.iid).cost - card(a.iid).cost || cardScore(card(b.iid)) - cardScore(card(a.iid)));
+          // ファイナル革命 that destroys 2+ opponent elements first, then the most expensive / valuable
+          const frBonus = (iid: number) => (finalRevolutionHits(view, card(iid)) >= 2 ? 1 : 0);
+          rcs.sort(
+            (a, b) => frBonus(b.iid) - frBonus(a.iid) || card(b.iid).cost - card(a.iid).cost || cardScore(card(b.iid)) - cardScore(card(a.iid)),
+          );
           const best = rcs[0]!;
           if (!atkCard || card(best.iid).cost >= atkCard.cost || cardScore(card(best.iid)) >= cardScore(atkCard)) return best;
           return first("noRevChange")!;
@@ -399,7 +447,28 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
         }
 
         case "counter": {
-          const counters = legal.filter((a): a is Extract<Action, { type: "useCounter" }> => a.type === "useCounter");
+          const handCardOf = (iid: number) => view.hand.find((h) => h.iid === iid)?.card;
+          const gyakutenOf = (iid: number) => {
+            const c = handCardOf(iid);
+            const ab = (c?.spellFace ?? c)?.abilities.find((x) => x.kind === "gyakutenCast");
+            return ab && ab.kind === "gyakutenCast" ? ab : null;
+          };
+          const counters = legal
+            .filter((a): a is Extract<Action, { type: "useCounter" }> => a.type === "useCounter")
+            // 逆転撃: only when the cost, with costs already owed, can be paid at the start of the next own turn (all mana untaps then)
+            .filter((a) => {
+              const g = gyakutenOf(a.iid);
+              if (!g) return true;
+              const mana = view.self.mana;
+              const owed = view.self.delayedPayments ?? [];
+              const total = g.cost + owed.reduce((t, d) => t + d.cost, 0);
+              // each payment needs its own card of each civilization
+              const need = new Map<string, number>();
+              for (const civ of [...g.civs, ...owed.flatMap((d) => d.civs)]) need.set(civ, (need.get(civ) ?? 0) + 1);
+              return mana.length >= total && [...need].every(([civ, n]) => mana.filter((m) => m.card.civs.includes(civ as never)).length >= n);
+            })
+            // ニンジャ・ストライク (a free blocker) before 逆転撃
+            .sort((a, b) => Number(gyakutenOf(a.iid) !== null) - Number(gyakutenOf(b.iid) !== null));
           if (counters.length === 0 || view.self.deckCount <= 5) return first("doneCounter")!;
           // Always use 鬼エンド counter when defending; when attacking, use aggressively under oni_aggro plan
           const minAttackDeck = plan?.style === "oni_aggro" ? 6 : 9;

@@ -50,7 +50,7 @@ export type Ability =
       otherOnly?: boolean;
       summonOnly?: boolean;
       oncePerTurn?: boolean;
-      oncePerGame?: "finalDeclaration" | "mugetsu99";
+      oncePerGame?: "finalDeclaration" | "mugetsu99" | "finalRevolution" | "finalRevolutionTurn";
       condition?: Condition;
       conditionRace?: string;
       conditionCiv?: Civ;
@@ -135,10 +135,10 @@ export type Ability =
   | { kind: "shieldCostReduce"; max: number }
   /** G・ゼロ: free summon when `count` own creatures of the race / civilization are on board; マスターG・G・G: when this is the only card in hand */
   | { kind: "gZero"; race?: string; civ?: Civ; count: number; handOnlySelf?: boolean }
-  /** 常在コスト軽減 (アシステスト・シネラリア / クロカミ等) */
-  | { kind: "costReduce"; amount: number; race?: string; cardType: "any" | "spell" | "creature" }
-  /** 革命チェンジ: on attack of matching creature, swap with this card from hand */
-  | { kind: "revChange"; race?: string; minCost?: number }
+  /** 常在コスト軽減 (アシステスト・シネラリア / クロカミ等。minCost: 「コスト10以上のクリーチャー」) */
+  | { kind: "costReduce"; amount: number; race?: string; cardType: "any" | "spell" | "creature"; minCost?: number }
+  /** 革命チェンジ: on attack of matching creature, swap with this card from hand (civs: any of; minPower: current power) */
+  | { kind: "revChange"; race?: string; minCost?: number; civs?: Civ[]; minPower?: number }
   /** 種族アンブロックオーラ (超重竜 ゴルファンタジスタ) */
   | { kind: "auraUnblockable"; race: string }
   /** ターン1マナ召喚 (チアスカーレット アカネ) */
@@ -202,7 +202,37 @@ export type Ability =
   /** 革命0: 自盾0なら常在パワー+＆キーワード付与 (カツキング) */
   | { kind: "rev0Static"; power?: number; grants?: GrantedKeyword[] }
   /** 革命0: シールドから手札に加えた時、自盾0ならコストを支払わずに召喚 (ライバック) */
-  | { kind: "rev0FreeSummon" };
+  | { kind: "rev0FreeSummon" }
+  /**
+   * 流星アーシュ: 自分の手札にある<race>カードすべてに「シンパシー：自分の<per>」を与える
+   * (実行コストを自分の<per>1つにつき1少なくする。0以下にはならない)
+   */
+  | { kind: "grantSympathy"; race: string; per: string }
+  /** 流星アーシュ: <race>ではないクリーチャーは、出たターンに攻撃できない (敵味方すべて) */
+  | { kind: "enteredCannotAttackUnlessRace"; race: string }
+  /** 熊田すず: 自分の<race>すべてに<grants>を与える */
+  | { kind: "auraGrant"; races: string[]; grants: GrantedKeyword[] }
+  /** 地封院ギャイ: 自分の<race>カードを実行する時、マナゾーンのカードをすべての文明を持つかのようにタップしてもよい */
+  | { kind: "rainbowManaFor"; race: string }
+  /**
+   * 逆転撃 [cost]: when a creature attacks this spell's owner, may cast it from hand for free (once per attack);
+   * then pay {cost, civs} at the start of the owner's next turn, or lose the game
+   */
+  | { kind: "gyakutenCast"; cost: number; civs: Civ[] }
+  /**
+   * ニンジャ・ストライク N / ウラ・ニンジャ・ストライク N（文明）: when an opponent's creature attacks, with N+ mana
+   * (and those civilizations in mana for ウラ), may summon this シノビ for free (once per attack); it goes to the deck bottom at the end of the turn
+   */
+  | { kind: "ninjaStrike"; mana: number; civs: Civ[] }
+  /**
+   * 流星のガイアッシュ・カイザー: at the end of the opponent's turn, if they put out a creature or cast a spell without tapping mana
+   * that turn and its owner has no 《name》, may summon this from hand for free
+   */
+  | { kind: "oppFreePlaySummon"; name: string }
+  /** 流星のガイアッシュ・カイザー: 相手のクリーチャーは、出たターンに自分 (this card's controller) を攻撃できない */
+  | { kind: "oppCannotAttackPlayerEnteredTurn" }
+  /** アビスラッシュ: may be summoned from the graveyard; then it can attack players this turn and goes to the deck bottom at the end of the turn */
+  | { kind: "abyssRush" };
 
 export type AbilityKind = Ability["kind"];
 
@@ -486,6 +516,20 @@ export const ABILITY_TABLE: Rule[] = [
     make: (m) => ({ kind: "costReduce", amount: Number(m[1]), cardType: "spell" }),
   },
   {
+    // 「光または自然の、パワー8000以上のクリーチャー」「光または水の、コスト5以上のドラゴン」
+    re: /^革命チェンジ\s*[:：]\s*((?:光|水|闇|火|自然)(?:または(?:光|水|闇|火|自然))*)の、?(?:(コスト|パワー)(\d+)以上の)?(.+)$/,
+    make: (m) => {
+      const noun = m[4]!.trim();
+      return {
+        kind: "revChange",
+        civs: parseCivList(m[1]!),
+        ...(m[2] === "コスト" ? { minCost: Number(m[3]) } : {}),
+        ...(m[2] === "パワー" ? { minPower: Number(m[3]) } : {}),
+        ...(noun === "クリーチャー" ? {} : { race: noun }),
+      };
+    },
+  },
+  {
     re: /^革命チェンジ\s*[:：]\s*(?:コスト(\d+)以上の)?(.+)$/,
     make: (m) => ({ kind: "revChange", ...(m[1] ? { minCost: Number(m[1]) } : {}), race: m[2]!.trim() }),
   },
@@ -597,6 +641,41 @@ export const ABILITY_TABLE: Rule[] = [
     re: /^革命0\s*[:：]\s*このクリーチャーを自分のシールドゾーンから手札に加えた時、自分のシールドが1つもなければ、このクリーチャーを自分の手札からコストを支払わずに召喚してもよい。$/,
     make: () => ({ kind: "rev0FreeSummon" }),
   },
+  {
+    re: /^自分の手札にある(.+?)カードすべてに「シンパシー\s*[:：]\s*自分の(.+?)」を与える。$/,
+    make: (m) => ({ kind: "grantSympathy", race: m[1]!.trim(), per: m[2]!.trim() }),
+  },
+  {
+    re: /^(.+?)ではないクリーチャーは、出たターンに攻撃できない。$/,
+    make: (m) => ({ kind: "enteredCannotAttackUnlessRace", race: m[1]!.trim() }),
+  },
+  {
+    re: /^自分の(.+?)すべてに「(スレイヤー|ブロッカー)」を与える。$/,
+    make: (m) => ({ kind: "auraGrant", races: [m[1]!.trim()], grants: [m[2] === "スレイヤー" ? "slayer" : "blocker"] }),
+  },
+  {
+    re: /^自分の(.+?)カードを実行する時、自分のマナゾーンにあるカードをすべての文明を持つかのようにタップしてもよい。$/,
+    make: (m) => ({ kind: "rainbowManaFor", race: m[1]!.trim() }),
+  },
+  {
+    re: /^逆転撃\s*\[([lwdfn]+\d+)\]\s*[:：]\s*クリーチャーが自分を攻撃する時、その攻撃中に「逆転撃」を使っていなければ、この呪文を自分の手札からコストを支払わずに唱えてもよい。そうしたら、次の自分のターンのはじめに\s*\[\1\]\s*を支払う。支払えなければ、自分はゲームに負ける。$/i,
+    make: (m) => {
+      const p = parseDddCode(m[1]!)!;
+      return { kind: "gyakutenCast", cost: p.cost, civs: p.civs };
+    },
+  },
+  {
+    re: /^相手のターンの終わりに、相手がそのターン中、マナゾーンのカードをタップせずに、クリーチャーを出すか呪文を唱えていて、自分の\s*《(.+?)》がなければ、このクリーチャーをコストを支払わずに召喚してもよい。$/,
+    make: (m) => ({ kind: "oppFreePlaySummon", name: m[1]!.trim() }),
+  },
+  {
+    re: /^自分のコスト(\d+)以上のクリーチャーの召喚コストを(\d+)少なくする。(?:ただし、?コストは0以下にならない。)?$/,
+    make: (m) => ({ kind: "costReduce", amount: Number(m[2]), cardType: "creature", minCost: Number(m[1]) }),
+  },
+  { re: /^相手のクリーチャーは、出たターンに自分を攻撃できない。$/, make: () => ({ kind: "oppCannotAttackPlayerEnteredTurn" }) },
+  { re: /^アビスラッシュ$/, make: () => ({ kind: "abyssRush" }) },
+  // ニンジャ・ストライク without a civilization requirement (ウラ・… is read from the raw line in parseCardText: its civilizations are in parentheses)
+  { re: /^ニンジャ・ストライク\s*(\d+)$/, make: (m) => ({ kind: "ninjaStrike", mana: Number(m[1]), civs: [] }) },
 ];
 
 /** NFKC, drop reminder text in parentheses (nested too) and marks like {NW}; trim. */
@@ -608,6 +687,8 @@ export function normalizeLine(line: string): string {
   }
   return s
     .replace(/\{[^}]*\}/g, "")
+    // 「−2000」: the minus sign (U+2212) is not folded by NFKC
+    .replace(/\u2212/g, "-")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -685,6 +766,10 @@ export const TRIGGER_LABEL: Record<Trigger, string> = {
   turnEnd: "ターンの終わり",
   oppTurnStart: "相手のターンのはじめ",
   oppTurnEnd: "相手のターンの終わり",
+  oppAttack: "相手が攻撃する時",
+  oppCardPlayed: "相手がカードを実行した時",
+  revChangeEnter: "革命チェンジで出た時",
+  ownLeave: "自分が離れた時",
 };
 
 /** Short Japanese label for logs: "W・ブレイカー/ブロッカー". */
@@ -780,9 +865,9 @@ export function abilityLabel(a: Ability): string {
     case "gZero":
       return a.handOnlySelf ? "マスターG・G・G" : `G・ゼロ(${a.race ?? a.civ}${a.count})`;
     case "costReduce":
-      return `${a.race ?? (a.cardType === "spell" ? "呪文" : "")}軽減-${a.amount}`;
+      return `${a.minCost ? `コスト${a.minCost}以上` : ""}${a.race ?? (a.cardType === "spell" ? "呪文" : "")}軽減-${a.amount}`;
     case "revChange":
-      return `革命チェンジ(${a.minCost ? `${a.minCost}+` : ""}${a.race ?? ""})`;
+      return `革命チェンジ(${a.civs ? a.civs.join("/") : ""}${a.minPower ? `パワー${a.minPower}+` : ""}${a.minCost ? `${a.minCost}+` : ""}${a.race ?? ""})`;
     case "auraUnblockable":
       return `${a.race}アンブロック`;
     case "manaSummonOnce":
@@ -862,6 +947,24 @@ export function abilityLabel(a: Ability): string {
       return "革命0(強化)";
     case "rev0FreeSummon":
       return "革命0(タダ召喚)";
+    case "grantSympathy":
+      return `${a.race}にシンパシー(${a.per})付与`;
+    case "enteredCannotAttackUnlessRace":
+      return `${a.race}以外は出たターン攻撃不可`;
+    case "auraGrant":
+      return `${a.races.join("/")}に${a.grants.map((g) => (g === "slayer" ? "スレイヤー" : g === "blocker" ? "ブロッカー" : g)).join("/")}付与`;
+    case "rainbowManaFor":
+      return `${a.race}は全文明マナ`;
+    case "gyakutenCast":
+      return `逆転撃(${a.civs.join("")}${a.cost})`;
+    case "ninjaStrike":
+      return `ニンジャ・ストライク${a.mana}${a.civs.length ? `(${a.civs.join("/")})` : ""}`;
+    case "oppFreePlaySummon":
+      return "相手のタダ出しに反応して召喚";
+    case "oppCannotAttackPlayerEnteredTurn":
+      return "相手は出たターン自分を攻撃不可";
+    case "abyssRush":
+      return "アビスラッシュ";
   }
 }
 

@@ -102,7 +102,7 @@ export function summarize(records: GameRecord[]): Summary {
     firstPlayerWins: 0,
     secondPlayerWins: 0,
     avgTurns: 0,
-    reasons: { directAttack: 0, deckOut: 0, specialWin: 0, turnLimit: 0, loopLimit: 0 },
+    reasons: { directAttack: 0, deckOut: 0, specialWin: 0, turnLimit: 0, loopLimit: 0, unpaid: 0 },
   };
   for (const r of records) {
     s.reasons[r.reason] += 1;

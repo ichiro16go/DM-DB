@@ -62,7 +62,7 @@ export interface PendingAbility {
   /** The card that caused an external trigger (e.g. oppEnter creature iid). */
   triggerTarget?: number;
   /** Once-per-game marker (e.g. 終極宣言 / 無月の門99). */
-  oncePerGame?: "finalDeclaration" | "mugetsu99";
+  oncePerGame?: "finalDeclaration" | "mugetsu99" | "finalRevolution" | "finalRevolutionTurn";
   /** After resolving a spell, put it on the bottom of its owner's deck instead of the graveyard. */
   toDeckBottom?: boolean;
 }
@@ -114,7 +114,9 @@ export type Continuation =
 export interface Modifier {
   iid: number;
   kind:
-    "power" | "cannotAttack" | "cannotBlock" | "speedAttacker" | "skipUntap" | "untargetableByOppSpell" | "destroyAtEndOfTurn" | "gBreaker" | "ignoreAbilities";
+    "power" | "cannotAttack" | "cannotBlock" | "speedAttacker" | "skipUntap" | "untargetableByOppSpell" | "destroyAtEndOfTurn" | "gBreaker" | "ignoreAbilities"
+    /** ニンジャ・ストライク: put on the bottom of its owner's deck at the end of the turn */
+    | "deckBottomAtEndOfTurn";
   plus?: number;
   /** expires at the end of `turn` (endOfTurn) or at the start of `turn` (nextOwnTurn) */
   expires: { turn: number; at: "end" | "start" };
@@ -122,8 +124,10 @@ export interface Modifier {
 /** A temporary player-level restriction (e.g. ジャミング・チャフ / すべて見えているぞ！ / ライバック). */
 export interface PlayerLock {
   player: PlayerId;
-  kind: "cannotCastSpells" | "attackBlockLimit" | "cannotLose" | "creatureLimit";
+  kind: "cannotCastSpells" | "attackBlockLimit" | "cannotLose" | "creatureLimit" | "cannotAttack" | "creaturesStay" | "cannotPlayCost";
   max?: number;
+  /** cannotPlayCost: the forbidden cost */
+  cost?: number;
   /** waits for `player`'s next turn to start (「次の相手のターン中」); `expires` is set then */
   pending?: boolean;
   expires: { turn: number; at: "end" | "start" };
@@ -198,7 +202,7 @@ export type Phase =
   | "trigger"
   | "effect"
   | "over";
-export type EndReason = "directAttack" | "deckOut" | "specialWin" | "turnLimit" | "loopLimit";
+export type EndReason = "directAttack" | "deckOut" | "specialWin" | "turnLimit" | "loopLimit" | "unpaid";
 
 export interface GameState {
   config: SimConfig;
@@ -224,6 +228,11 @@ export interface GameState {
     invasionUsed?: number[];
     /** バルチュリス iids in attacker's hand at 2nd attack declaration */
     balchurisHand?: number[];
+    /** 攻撃を中止する (蒼斬丸): the attack ends without blocks, battles or breaks */
+    cancelled?: boolean;
+    /** 「その攻撃中に『逆転撃』/『ニンジャ・ストライク』を使っていなければ」 */
+    gyakutenUsed?: boolean;
+    ninjaUsed?: boolean;
   } | null;
   /** set while the attacking player chooses which shield(s) to break; `broken` = shields broken by this attack so far */
   pendingBreak: { attacker: number; remaining: number; broken: number[]; saving?: number } | null;
@@ -237,6 +246,8 @@ export interface GameState {
   modifiers: Modifier[];
   playerLocks: PlayerLock[];
   costDiscounts: CostDiscount[];
+  /** 逆転撃: costs `player` must pay at the start of their next turn, or lose the game */
+  delayedPayments: { player: PlayerId; cost: number; civs: Civ[] }[];
   pendingSBacks: PendingSBack[];
   pendingLeaveSaves: PendingLeaveSave[];
   pendingBattle: PendingBattle | null;
@@ -264,6 +275,11 @@ export interface GameState {
   manaSummonUsedThisTurn: number[];
   /** whether each player has used once-per-game abilities */
   finalDeclarationUsed: [boolean, boolean];
+  /** ファイナル革命: used this game / the turn number it was last used (-1: never) */
+  finalRevolutionUsed: [boolean, boolean];
+  finalRevolutionTurn: [number, number];
+  /** 流星のガイアッシュ・カイザー: put out a creature or cast a spell without tapping mana this turn */
+  freePlayThisTurn: [boolean, boolean];
   mugetsu99Used: [boolean, boolean];
   /** abilities resolved since the last player action (loop guard) */
   chain: number;
@@ -384,6 +400,9 @@ export const cloneState = (s: GameState): GameState => ({
         declareSteps: s.pendingAttack.declareSteps.slice(),
         ...(s.pendingAttack.invasionUsed ? { invasionUsed: s.pendingAttack.invasionUsed.slice() } : {}),
         ...(s.pendingAttack.balchurisHand ? { balchurisHand: s.pendingAttack.balchurisHand.slice() } : {}),
+        ...(s.pendingAttack.cancelled ? { cancelled: true } : {}),
+        ...(s.pendingAttack.gyakutenUsed ? { gyakutenUsed: true } : {}),
+        ...(s.pendingAttack.ninjaUsed ? { ninjaUsed: true } : {}),
       }
     : null,
   pendingBreak: s.pendingBreak ? { ...s.pendingBreak, broken: s.pendingBreak.broken.slice() } : null,
@@ -395,6 +414,7 @@ export const cloneState = (s: GameState): GameState => ({
   modifiers: s.modifiers.map((m) => ({ ...m, expires: { ...m.expires } })),
   playerLocks: s.playerLocks.map((l) => ({ ...l, expires: { ...l.expires } })),
   costDiscounts: s.costDiscounts.map((d) => ({ ...d, expires: { ...d.expires }, ...(d.civs ? { civs: d.civs.slice() } : {}) })),
+  delayedPayments: s.delayedPayments.map((d) => ({ ...d, civs: d.civs.slice() })),
   pendingSBacks: s.pendingSBacks.map((b) => ({ ...b })),
   pendingLeaveSaves: s.pendingLeaveSaves.map((ls) => ({ ...ls })),
   pendingBattle: s.pendingBattle ? { ...s.pendingBattle, candidates: s.pendingBattle.candidates.slice() } : null,
@@ -413,6 +433,9 @@ export const cloneState = (s: GameState): GameState => ({
   blocksThisTurn: [s.blocksThisTurn[0], s.blocksThisTurn[1]],
   manaSummonUsedThisTurn: s.manaSummonUsedThisTurn.slice(),
   finalDeclarationUsed: [s.finalDeclarationUsed[0], s.finalDeclarationUsed[1]],
+  finalRevolutionUsed: [s.finalRevolutionUsed[0], s.finalRevolutionUsed[1]],
+  finalRevolutionTurn: [s.finalRevolutionTurn[0], s.finalRevolutionTurn[1]],
+  freePlayThisTurn: [s.freePlayThisTurn[0], s.freePlayThisTurn[1]],
   mugetsu99Used: [s.mugetsu99Used[0], s.mugetsu99Used[1]],
   chain: s.chain,
   attackedThisTurn: s.attackedThisTurn,

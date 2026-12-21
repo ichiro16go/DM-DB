@@ -113,6 +113,15 @@ export const ABILITY_SCORE: Record<AbilityKind, number | ((a: Ability) => number
   leaveReplaceDiscard: 1.5,
   untapUnderOnLeave: 0.5,
   shieldCostReduce: 1.5,
+  grantSympathy: 1.5,
+  enteredCannotAttackUnlessRace: 1,
+  auraGrant: 1.5,
+  rainbowManaFor: 1,
+  gyakutenCast: 2,
+  ninjaStrike: 2.5,
+  oppFreePlaySummon: 2,
+  oppCannotAttackPlayerEnteredTurn: 2,
+  abyssRush: 1.5,
 };
 
 /**

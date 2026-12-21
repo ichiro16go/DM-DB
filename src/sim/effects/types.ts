@@ -27,7 +27,15 @@ export type Trigger =
   | "turnStart"
   | "turnEnd"
   | "oppTurnStart"
-  | "oppTurnEnd";
+  | "oppTurnEnd"
+  /** 相手のクリーチャーが攻撃する時 (蒼斬丸) */
+  | "oppAttack"
+  /** 相手がカードを実行した時 (召喚・詠唱・G城/タマシード等の使用。ミラクルステラ) */
+  | "oppCardPlayed"
+  /** このクリーチャーが「革命チェンジ」によって出た時 (ファイナル革命) */
+  | "revChangeEnter"
+  /** 自分の<種族>が離れた時 (triggerRace。邪幽 ジャヴェール) */
+  | "ownLeave";
 
 /** Condition evaluated when a triggered ability would trigger. */
 export type Condition =
@@ -48,7 +56,7 @@ export type Condition =
 /** A sequence of steps, or "choose N of these modes" (modes may repeat when `repeat`). */
 export type Effect = Step[] | { chooseModes: number; repeat?: boolean; modes: Step[][] };
 
-export type Zone = "battle" | "hand" | "mana" | "graveyard" | "handOrGrave" | "shield" | "deck";
+export type Zone = "battle" | "hand" | "mana" | "graveyard" | "handOrGrave" | "handOrMana" | "shield" | "deck";
 
 export interface Selector {
   zone: Zone;
@@ -154,7 +162,7 @@ export type Step = (
   | { op: "manaFromDeck"; n: number; tapped?: boolean }
   | { op: "drawEqualHand" }
   | { op: "manaEqualMana" }
-  | { op: "castSelfSpell" }
+  | { op: "castSelfSpell"; reason?: "smash" }
   | { op: "mill"; n: number; player?: "self" | "opponent" }
   | {
       op: "discard";
@@ -172,6 +180,19 @@ export type Step = (
   | { op: "lockSpells"; player: "opponent" | "self"; until: Until }
   | { op: "lockAttackBlock"; player: "opponent" | "self"; max: number; until: Until }
   | { op: "costDiscount"; amount: number; civs?: Civ[]; until: Until; once: true }
+  /** 攻撃を中止する (蒼斬丸) */
+  | { op: "cancelAttack" }
+  /** 「このターン、相手のクリーチャーは攻撃できない」 (player-level: creatures that enter later are included) */
+  | { op: "lockAttack"; player: "opponent" | "self"; until: Until }
+  /** 「相手のカードの効果によって、自分のクリーチャーは離れない」 */
+  | { op: "protectCreatures"; until: Until }
+  /**
+   * ファイナル革命 (オーパーツ銃): 数字を1つ選び、そのコストの相手のエレメントをすべて破壊し、`until` まで相手はそのコストのカードを実行できない.
+   * The number is chosen by the engine (AI policy): the cost that destroys the most opponent elements.
+   */
+  | { op: "declareCostDestroyLock"; until: Until }
+  /** 「自分のマナゾーンにあるカードがすべて<race>・カードなら、」: end the effect otherwise */
+  | { op: "ifManaAllRace"; race: string }
 ) & {
   /** ask the controller first (「〜してもよい」) */
   optional?: boolean;
