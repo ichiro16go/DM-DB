@@ -20,6 +20,7 @@ export type Action =
   | { type: "summon"; iid: number; mana?: number[]; on?: number; bad?: boolean; sacrifices?: number[]; shields?: number }
   | { type: "summonFromMana"; iid: number; source: number; mana?: number[]; on?: number }
   | { type: "summonFromHyperspatial"; iid: number; mana?: number[]; on?: number }
+  | { type: "abyssRush"; iid: number; mana?: number[] }
   | { type: "pandoraShift"; iid: number; mana?: number[] }
   | { type: "cast"; iid: number; mana?: number[]; bads?: boolean }
   | { type: "playCastle"; iid: number; mana?: number[] }
@@ -500,6 +501,10 @@ export function canUseOniEndCast(s: GameState, p: PlayerId, iid: number): boolea
   return ab.requiredManaCivs.every((civ) => mana.some((m) => cardOf(s, m.iid).civs.includes(civ)));
 }
 
+/** ファイナル革命 (オーパーツ銃): `p` cannot use (実行) cards of this cost now. */
+export const costLocked = (s: GameState, p: PlayerId, cost: number) =>
+  s.playerLocks.some((l) => l.player === p && l.kind === "cannotPlayCost" && l.cost === cost);
+
 export type CounterKind = "oniEnd" | "gyakuten" | "ninja";
 
 /**
@@ -517,7 +522,7 @@ export function counterKind(s: GameState, p: PlayerId, iid: number): CounterKind
   const sf = spellFaceOf(card);
   if (!pa.gyakutenUsed && pa.target === "player" && sf && sf.abilities.some((a) => a.kind === "gyakutenCast") && !spellsLocked(s, p, sf)) return "gyakuten";
   const ns = card.type === "creature" ? card.abilities.find((a) => a.kind === "ninjaStrike") : undefined;
-  if (!pa.ninjaUsed && ns && ns.kind === "ninjaStrike" && !creatureLimitReached(s, p)) {
+  if (!pa.ninjaUsed && ns && ns.kind === "ninjaStrike" && !creatureLimitReached(s, p) && !costLocked(s, p, card.cost)) {
     const mana = s.players[p].mana;
     if (mana.length >= ns.mana && ns.civs.every((civ) => mana.some((m) => cardOf(s, m.iid).civs.includes(civ)))) return "ninja";
   }
@@ -583,6 +588,7 @@ export function spellsLocked(s: GameState, p: PlayerId, spellOrCost?: SimSpellFa
     }
   }
   if (s.playerLocks.some((l) => l.player === p && l.kind === "cannotCastSpells")) return true;
+  if (spellCost !== undefined && costLocked(s, p, spellCost)) return true;
   const opp = other(p);
   for (const c of s.players[opp].battle) {
     if (isSealed(c)) continue;
@@ -762,7 +768,7 @@ export function legalActions(s: GameState): Action[] {
         .sort((a, b) => b.val - a.val);
       for (const iid of sameCardOnce(me.hand)) {
         const c = cardOf(s, iid);
-        if (!limitCreatures && c.type === "creature") {
+        if (!limitCreatures && c.type === "creature" && !costLocked(s, s.active, c.cost)) {
           const basePay = effectiveCreaturePayment(s, s.active, c);
           const evos = evoTargets(s, s.active, c);
           const pushSummon = (opts?: { bad?: boolean; sacrifices?: number[]; shields?: number }) => {
@@ -805,10 +811,10 @@ export function legalActions(s: GameState): Action[] {
             }
           }
         }
-        if (c.type === "gCastle" && planPayment(s, me.mana, effectiveCastlePayment(s, s.active, c)) !== null) {
+        if (c.type === "gCastle" && !costLocked(s, s.active, c.cost) && planPayment(s, me.mana, effectiveCastlePayment(s, s.active, c)) !== null) {
           out.push({ type: "playCastle", iid });
         }
-        if ((c.type === "field" || c.type === "tamaseed") && planPayment(s, me.mana, effectiveCastlePayment(s, s.active, c)) !== null) {
+        if ((c.type === "field" || c.type === "tamaseed") && !costLocked(s, s.active, c.cost) && planPayment(s, me.mana, effectiveCastlePayment(s, s.active, c)) !== null) {
           out.push({ type: "playElement", iid });
         }
         const sf = spellFaceOf(c);
@@ -825,6 +831,14 @@ export function legalActions(s: GameState): Action[] {
         const psPay = pandoraShiftPayment(c);
         if (psPay && planPayment(s, me.mana, psPay) !== null) {
           out.push({ type: "pandoraShift", iid });
+        }
+      }
+      // アビスラッシュ: summon from the graveyard (邪幽 ジャヴェール)
+      if (!limitCreatures) {
+        for (const iid of sameCardOnce(me.graveyard)) {
+          const c = cardOf(s, iid);
+          if (c.type !== "creature" || !has(c, "abyssRush") || costLocked(s, s.active, c.cost) || mustEvolve(c)) continue;
+          if (planPayment(s, me.mana, effectiveCreaturePayment(s, s.active, c)) !== null) out.push({ type: "abyssRush", iid });
         }
       }
       // Summon from hyperspatial zone (e.g. 超次元の王家)

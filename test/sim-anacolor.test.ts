@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_DB_PATH } from "../src/lib/raw.js";
 import { CardResolver } from "../src/meta/decklist.js";
 import { openDb, SearchEngine } from "../src/search/engine.js";
-import { attackTargets, effectiveCreaturePayment, effectiveHas, revChangeCandidates } from "../src/sim/actions.js";
+import { attackTargets, effectiveCreaturePayment, effectiveHas, legalActions, revChangeCandidates } from "../src/sim/actions.js";
 import { fromCardItem, type Civ, type SimCard } from "../src/sim/cards.js";
 import { Game } from "../src/sim/engine.js";
 import { cardCount, type GameState } from "../src/sim/state.js";
@@ -59,6 +59,8 @@ const AOGIRI = "切札混成 光隼 蒼斬丸";
 const STELLA = "天革の騎令嬢 ミラクルステラ";
 const GAIASH = "流星のガイアッシュ・カイザー";
 const DOGI = "烈しき切札 ドギラゴン逆";
+const OPA = "完璧団長 オーパーツ銃";
+const JAV = "邪幽 ジャヴェール / 「ヤベーのを見たいか？」";
 
 /** Recolor player 0's vanilla filler cards (mana etc.) */
 function recolor(s: GameState, civs: Civ[]) {
@@ -69,7 +71,7 @@ function recolor(s: GameState, civs: Civ[]) {
 
 /** End player 0's turn and stop at player 1's main phase, with `attackers` vanilla creatures of player 1 ready to attack. */
 function toOpponentMain(g: Game, s: GameState, attackers = 1): number[] {
-  g.step({ type: "endMain" });
+  if (s.phase === "main") g.step({ type: "endMain" });
   g.step({ type: "endAttack" });
   for (let guard = 0; guard < 20 && !(s.active === 1 && s.phase === "main"); guard++) {
     if (s.phase === "charge") g.step({ type: "skipCharge" });
@@ -473,5 +475,89 @@ describe.skipIf(!hasDb)("アナカラー生徒会 (u-a6370880)", () => {
     expect(s.playerLocks.filter((l) => l.kind === "creaturesStay").length).toBe(1);
     expect((g as unknown as { staysByLock(ctl: number, iid: number): boolean }).staysByLock(1, d1)).toBe(true);
     expect((g as unknown as { staysByLock(ctl: number, iid: number): boolean }).staysByLock(0, d1)).toBe(false);
+  });
+
+  it("オーパーツ銃: 水か闇のパワー8000以上に革命チェンジ。ファイナル革命で一番多く壊せるコストを宣言して全破壊し、そのコストを使えなくする", () => {
+    const { g, s, p0, battle, hand } = setup([JAV, OPA], { battle: [JAV], hand: [OPA] });
+    const p1 = s.players[1];
+    const [c2a, c2b, c5] = p1.deck.splice(0, 3) as [number, number, number];
+    s.instances[c5]!.card = { ...s.instances[c5]!.card, cost: 5 };
+    p1.battle.push({ iid: c2a, tapped: false, enteredTurn: 0 }, { iid: c2b, tapped: false, enteredTurn: 0 }, { iid: c5, tapped: false, enteredTurn: 0 });
+    s.phase = "attack";
+    const handBefore = p0.hand.length;
+    g.step({ type: "attack", attacker: battle[0]!, target: "player" });
+    expect(s.phase).toBe("revChange");
+    g.step({ type: "revChange", iid: hand[0]! });
+    resolveAll(g, s);
+    expect(p1.graveyard).toEqual(expect.arrayContaining([c2a, c2b]));
+    expect(p1.battle.map((c) => c.iid)).toEqual([c5]);
+    expect(s.playerLocks.some((l) => l.player === 1 && l.kind === "cannotPlayCost" && l.cost === 2)).toBe(true);
+    // 相手の墓地にカードが置かれるたびに1枚引ける（2体破壊で2枚）。ジャヴェールは手札に戻る
+    expect(p0.hand.length).toBe(handBefore - 1 + 1 + 2);
+    // 相手のターン：コスト2のカードを召喚できない
+    while (s.phase !== "attack") {
+      if (s.phase === "block") g.step({ type: "noBlock" });
+      else if (s.phase === "breakShield") g.step({ type: "breakShield", index: 0 });
+      else if (s.phase === "trigger") g.step({ type: "doneTriggers" });
+      else if (s.phase === "effect") resolveAll(g, s);
+      else break;
+    }
+    toOpponentMain(g, s, 0);
+    p1.mana = p1.deck.splice(0, 3).map((iid) => ({ iid, tapped: false }));
+    p1.hand.push(p1.deck.shift()!);
+    expect(legalActions(s).some((a) => a.type === "summon")).toBe(false);
+  });
+
+  it("ファイナル革命: ドギラゴン逆の極限ファイナル革命を使ったターンは、オーパーツ銃のファイナル革命は使えない", () => {
+    const { g, s, p0, battle, hand } = setup([DOGI, JAV, OPA], { battle: [JAV], hand: [DOGI, OPA], mana: 8 });
+    recolor(s, ["光", "自然"]);
+    g.step({ type: "summon", iid: hand[0]! });
+    resolveAll(g, s);
+    expect(s.finalRevolutionUsed[0]).toBe(true);
+    const p1 = s.players[1];
+    const t = p1.deck.shift()!;
+    p1.battle.push({ iid: t, tapped: false, enteredTurn: 0 });
+    g.step({ type: "endMain" });
+    g.step({ type: "attack", attacker: battle[0]!, target: "player" });
+    g.step({ type: "revChange", iid: hand[1]! });
+    resolveAll(g, s);
+    expect(p1.battle.some((c) => c.iid === t)).toBe(true);
+    expect(s.playerLocks.some((l) => l.kind === "cannotPlayCost")).toBe(false);
+    expect(p0.battle.some((c) => c.iid === hand[1])).toBe(true);
+  });
+
+  it("ジャヴェール: アビスラッシュで墓地から召喚し、そのターンにプレイヤーを攻撃でき、ターンの終わりに山札の下へ。アビスが離れた時に相手は手札を1枚捨てる", () => {
+    const { g, s, p0 } = setup([JAV], { mana: 5 });
+    recolor(s, ["闇", "自然"]);
+    const jav = p0.deck.find((x) => s.instances[x]!.card.name === JAV)!;
+    p0.deck = p0.deck.filter((x) => x !== jav);
+    p0.graveyard.push(jav);
+    s.players[1].hand = s.players[1].deck.splice(0, 3);
+    const act = legalActions(s).find((a) => a.type === "abyssRush");
+    expect(act).toEqual({ type: "abyssRush", iid: jav });
+    g.step(act!);
+    resolveAll(g, s);
+    g.step({ type: "endMain" });
+    expect(attackTargets(s, p0.battle.find((c) => c.iid === jav)!)).toContain("player");
+    g.step({ type: "endAttack" });
+    resolveAll(g, s);
+    expect(p0.deck[p0.deck.length - 1]).toBe(jav);
+    expect(s.players[1].hand.length).toBe(3 - 1 + 1); // 捨てる1枚、相手のドロー1枚
+    expect(cardCount(p0)).toBe(20);
+  });
+
+  it("ジャヴェール: スマッシュ・バーストで攻撃時に呪文側を唱える。マナがすべてアビスなら相手クリーチャー1体を-2000", () => {
+    const { g, s, p0, battle } = setup([JAV, JAV, JAV, JAV], { battle: [JAV], manaCards: [JAV, JAV] });
+    const top = p0.deck.find((x) => s.instances[x]!.card.name === JAV)!;
+    p0.deck = [top, ...p0.deck.filter((x) => x !== top)];
+    const p1 = s.players[1];
+    const t = p1.deck.shift()!;
+    p1.battle.push({ iid: t, tapped: true, enteredTurn: 0 });
+    s.phase = "attack";
+    g.step({ type: "attack", attacker: battle[0]!, target: "player" });
+    resolveAll(g, s);
+    expect(p0.battle.some((c) => c.iid === battle[0])).toBe(true); // stays in the battle zone
+    expect(p0.mana.map((m) => m.iid)).toContain(top);
+    expect(p1.graveyard).toContain(t); // 2000 - 2000 = 0 → destroyed
   });
 });

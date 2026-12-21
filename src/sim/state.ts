@@ -62,7 +62,7 @@ export interface PendingAbility {
   /** The card that caused an external trigger (e.g. oppEnter creature iid). */
   triggerTarget?: number;
   /** Once-per-game marker (e.g. 終極宣言 / 無月の門99). */
-  oncePerGame?: "finalDeclaration" | "mugetsu99" | "finalRevolution";
+  oncePerGame?: "finalDeclaration" | "mugetsu99" | "finalRevolution" | "finalRevolutionTurn";
   /** After resolving a spell, put it on the bottom of its owner's deck instead of the graveyard. */
   toDeckBottom?: boolean;
 }
@@ -124,8 +124,10 @@ export interface Modifier {
 /** A temporary player-level restriction (e.g. ジャミング・チャフ / すべて見えているぞ！ / ライバック). */
 export interface PlayerLock {
   player: PlayerId;
-  kind: "cannotCastSpells" | "attackBlockLimit" | "cannotLose" | "creatureLimit" | "cannotAttack" | "creaturesStay";
+  kind: "cannotCastSpells" | "attackBlockLimit" | "cannotLose" | "creatureLimit" | "cannotAttack" | "creaturesStay" | "cannotPlayCost";
   max?: number;
+  /** cannotPlayCost: the forbidden cost */
+  cost?: number;
   /** waits for `player`'s next turn to start (「次の相手のターン中」); `expires` is set then */
   pending?: boolean;
   expires: { turn: number; at: "end" | "start" };

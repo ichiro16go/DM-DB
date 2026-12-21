@@ -26,7 +26,7 @@ interface TriggerMatch {
   otherOnly?: boolean;
   summonOnly?: boolean;
   oncePerTurn?: boolean;
-  oncePerGame?: "finalDeclaration" | "mugetsu99" | "finalRevolution";
+  oncePerGame?: "finalDeclaration" | "mugetsu99" | "finalRevolution" | "finalRevolutionTurn";
   optional?: boolean;
   condition?: Condition;
   conditionRace?: string;
@@ -46,6 +46,11 @@ const TRIGGER_PREFIXES: [RegExp, TriggerMatch][] = [
   [/^自分が呪文を唱えた時、/, { when: ["ownSpellCast"] }],
   [/^各ターンはじめて、カードがどこからでも相手の墓地に置かれた時、/, { when: ["oppGraveAdded"], oncePerTurn: true }],
   [/^相手の墓地にどこからでもカードが置かれた時、/, { when: ["oppGraveAdded"] }],
+  [/^カードがどこからでも相手の墓地に置かれた時、/, { when: ["oppGraveAdded"] }],
+  [
+    /^ファイナル革命\s*[:：]\s*このクリーチャーが「革命チェンジ」によって出た時、そのターンに他の「ファイナル革命」を使っていなければ、/,
+    { when: ["revChangeEnter"], oncePerGame: "finalRevolutionTurn" },
+  ],
   [/^各ターン、はじめてカードが自分の墓地から離れた時、/, { when: ["ownGraveLeft"], oncePerTurn: true }],
   [/^このクリーチャーがどこからでも墓地に置かれた時、/, { when: ["toGraveyard"] }],
   [/^鬼エンド\s*[:：]\s*このクリーチャーが攻撃する時、シールドが1つもないプレイヤーがいれば、/, { when: ["attack"], condition: "oniEnd" }],
@@ -105,6 +110,10 @@ export function splitTrigger(line: string): (TriggerMatch & { body: string }) | 
   }
   const stackM = line.match(/^このクリーチャーに含まれるカードが(\d+)枚になった時、/);
   if (stackM) return { when: ["stackReached"], conditionCount: Number(stackM[1]), body: line.slice(stackM[0].length) };
+  const ownLeaveM = line.match(/^各ターンに1度、自分の(.+?)が離れた時、/);
+  if (ownLeaveM) {
+    return { when: ["ownLeave"], oncePerTurn: true, triggerRace: ownLeaveM[1]!.trim(), body: line.slice(ownLeaveM[0].length) };
+  }
   const ownRaceM = line.match(/^各ターンに1度、自分の(.+?)が出た時、/);
   if (ownRaceM) {
     return { when: ["ownEnter"], oncePerTurn: true, triggerRace: ownRaceM[1]!.trim(), body: line.slice(ownRaceM[0].length) };
@@ -301,6 +310,17 @@ export function parseSentence(raw: string, ctx: Ctx): Step[] | null {
   }
   if (s === "このターンの後に自分のターンを追加する") return [{ op: "extraTurn" }];
   if (s === "攻撃を中止する") return [{ op: "cancelAttack" }];
+  if ((m = s.match(/^相手のクリーチャーを(\d+)体選び、このターン、そのクリーチャーのパワーを([+-]\d+)する$/))) {
+    const as = newVar(ctx);
+    return [
+      { op: "select", as, from: { zone: "battle", owner: "opponent", filter: { type: "creature" } }, count: Number(m[1]) },
+      { op: "power", target: as, plus: Number(m[2]), until: "endOfTurn" },
+    ];
+  }
+  if ((m = s.match(/^自分のマナゾーンにあるカードがすべて(.+?)・カードなら、(.+)$/))) {
+    const rest = parseSentence(m[2]!, ctx);
+    return rest ? [{ op: "ifManaAllRace", race: m[1]!.trim() }, ...rest] : null;
+  }
   if (s === "このターン、相手のクリーチャーは攻撃できない") return [{ op: "lockAttack", player: "opponent", until: "endOfTurn" }];
   if (s === "ターンの残りをとばす") return [{ op: "skipTurn" }];
   if (s === "自分の墓地を山札に加えてシャッフルする") return [{ op: "shuffleGraveToDeck", player: "self" }];
@@ -792,6 +812,16 @@ export function parseBody(body: string, ctx: Ctx): Step[] | null {
         }
       }
     }
+    // ファイナル革命 (完璧団長 オーパーツ銃)
+    if (
+      cur === "数字を1つ選ぶ。" &&
+      sentences[i + 1] === "その数字と同じコストの相手のエレメントをすべて破壊する。" &&
+      sentences[i + 2] === "次の自分のターンのはじめまで、相手はその数字と同じコストのカードを実行できない。"
+    ) {
+      out.push({ op: "declareCostDestroyLock", until: "nextOwnTurn" });
+      i += 2;
+      continue;
+    }
     // Multi-sentence pattern: 「プレイヤーを1人選ぶ。そのプレイヤーは、自身の墓地を山札に加えてシャッフルする。」
     if (cur === "プレイヤーを1人選ぶ。" && i + 1 < sentences.length && sentences[i + 1] === "そのプレイヤーは、自身の墓地を山札に加えてシャッフルする。") {
       out.push({ op: "shuffleGraveToDeck", player: "choose" });
@@ -998,6 +1028,8 @@ const NAMED: Record<string, Ability> = {
   "シールド・セイバー": { kind: "shieldSaver" },
   超魂X: { kind: "hyperSoulX" },
   "メガ・ラスト・バースト": { kind: "megaLastBurst" },
+  // スマッシュ・バースト: when this creature attacks, may cast its spell side for free while it stays in the battle zone
+  "スマッシュ・バースト": { kind: "triggered", when: "attack", optional: true, effect: [{ op: "castSelfSpell", reason: "smash" }] },
 };
 
 export interface ParsedCard {

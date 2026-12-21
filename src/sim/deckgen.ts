@@ -121,6 +121,7 @@ export const ABILITY_SCORE: Record<AbilityKind, number | ((a: Ability) => number
   ninjaStrike: 2.5,
   oppFreePlaySummon: 2,
   oppCannotAttackPlayerEnteredTurn: 2,
+  abyssRush: 1.5,
 };
 
 /**

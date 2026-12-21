@@ -3,7 +3,7 @@
  * zones, both mana zones and graveyards; for hidden zones only the number of cards.
  * Agents receive only this, so their strength can be compared fairly.
  */
-import type { SimCard } from "./cards.js";
+import type { Civ, SimCard } from "./cards.js";
 import { activeCard, cardOf, other, type GameState, type Phase, type PlayerId } from "./state.js";
 
 export interface SeenCard {
@@ -27,6 +27,8 @@ export interface SidePublic {
   shieldCount: number;
   /** under 「ゲームに負けない」 (e.g. カツキング's 敗北回避) right now */
   cannotLose?: boolean;
+  /** 逆転撃: costs this player must pay at the start of their next turn (public) */
+  delayedPayments?: { cost: number; civs: Civ[] }[];
 }
 export interface PlayerView {
   me: PlayerId;
@@ -119,6 +121,9 @@ export function observe(s: GameState, me: PlayerId): PlayerView {
       deckCount: pl.deck.length,
       shieldCount: pl.shields.length,
       ...(s.playerLocks.some((l) => l.player === p && l.kind === "cannotLose") ? { cannotLose: true } : {}),
+      ...(s.delayedPayments.some((d) => d.player === p)
+        ? { delayedPayments: s.delayedPayments.filter((d) => d.player === p).map((d) => ({ cost: d.cost, civs: d.civs.slice() })) }
+        : {}),
     };
   };
   const all = [...side(0).battle, ...side(1).battle];

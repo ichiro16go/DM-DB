@@ -88,6 +88,8 @@ export function createEventFormatter() {
           ? "  D・D・D "
           : e.ninja
             ? "  ニンジャ・ストライク "
+            : e.abyssRush
+              ? "  アビスラッシュ（墓地から） "
           : e.invasion
             ? "  侵略 "
             : e.fromMana
@@ -143,7 +145,7 @@ export function createEventFormatter() {
         const spellCivs = civLabel(sf ? sf.civs : c.civs);
         const spellCost = sf ? sf.cost : c.cost;
         const freeLabel =
-          e.reason === "oniEnd" ? "鬼エンド" : e.reason === "gyakuten" ? "逆転撃" : e.reason === "mlb" ? "メガ・ラスト・バースト" : e.reason === "mekraid" ? "メクレイド" : "S・トリガー";
+          e.reason === "oniEnd" ? "鬼エンド" : e.reason === "gyakuten" ? "逆転撃" : e.reason === "smash" ? "スマッシュ・バースト" : e.reason === "mlb" ? "メガ・ラスト・バースト" : e.reason === "mekraid" ? "メクレイド" : "S・トリガー";
         return [
           e.free
             ? `    ${who(e.player)} が ${spellName} を唱える（${freeLabel}、コストなし）`
@@ -199,9 +201,13 @@ export function createEventFormatter() {
                     ? "の攻撃は中止された"
                     : e.kind === "creaturesStay"
                       ? "のクリーチャーは相手の効果で離れない"
+                      : e.kind === "cannotPlayCost"
+                        ? "は宣言されたコストのカードを実行できない"
                     : "ゲームに負けない"
           }`,
         ];
+      case "declareNumber":
+        return [`      ファイナル革命：${who(e.player)} が数字 ${e.n} を宣言`];
       case "delayedPayment":
         return [`  逆転撃の支払い ← マナ ${manaLabel(s, e.mana)} をタップ（${who(e.player)}）`];
       case "extraTurn":

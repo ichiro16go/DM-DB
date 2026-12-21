@@ -252,8 +252,8 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
             );
           const summons = legal
             .filter(
-              (a): a is Extract<Action, { type: "summon" | "summonFromMana" | "summonFromHyperspatial" }> =>
-                a.type === "summon" || a.type === "summonFromMana" || a.type === "summonFromHyperspatial",
+              (a): a is Extract<Action, { type: "summon" | "summonFromMana" | "summonFromHyperspatial" | "abyssRush" }> =>
+                a.type === "summon" || a.type === "summonFromMana" || a.type === "summonFromHyperspatial" || a.type === "abyssRush",
             )
             .filter((a) => {
               const c = card(a.iid);
@@ -291,7 +291,7 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
               (cb?.cost ?? 0) - (ca?.cost ?? 0) ||
               (cb ? cardScore(cb) : 0) - (ca ? cardScore(ca) : 0) ||
               sacA - sacB ||
-              Number(b.on !== undefined) - Number(a.on !== undefined)
+              Number("on" in b && b.on !== undefined) - Number("on" in a && a.on !== undefined)
             );
           })[0]!;
         }
@@ -407,12 +407,17 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
           };
           const counters = legal
             .filter((a): a is Extract<Action, { type: "useCounter" }> => a.type === "useCounter")
-            // 逆転撃: only when the cost can be paid at the start of the next own turn (all mana untaps then)
+            // 逆転撃: only when the cost, with costs already owed, can be paid at the start of the next own turn (all mana untaps then)
             .filter((a) => {
               const g = gyakutenOf(a.iid);
               if (!g) return true;
               const mana = view.self.mana;
-              return mana.length >= g.cost && g.civs.every((civ) => mana.some((m) => m.card.civs.includes(civ)));
+              const owed = view.self.delayedPayments ?? [];
+              const total = g.cost + owed.reduce((t, d) => t + d.cost, 0);
+              // each payment needs its own card of each civilization
+              const need = new Map<string, number>();
+              for (const civ of [...g.civs, ...owed.flatMap((d) => d.civs)]) need.set(civ, (need.get(civ) ?? 0) + 1);
+              return mana.length >= total && [...need].every(([civ, n]) => mana.filter((m) => m.card.civs.includes(civ as never)).length >= n);
             })
             // ニンジャ・ストライク (a free blocker) before 逆転撃
             .sort((a, b) => Number(gyakutenOf(a.iid) !== null) - Number(gyakutenOf(b.iid) !== null));

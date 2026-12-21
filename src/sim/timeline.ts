@@ -106,6 +106,11 @@ export function formatAction(s: GameState, a: Action, opts?: { hideHiddenFor?: P
       const effCost = effectiveCreaturePayment(s, s.active, c).cost;
       return `超次元召喚 ${nameOf(s, a.iid)}（コスト${effCost}）`;
     }
+    case "abyssRush": {
+      const c = cardOf(s, a.iid);
+      const effCost = effectiveCreaturePayment(s, s.active, c).cost;
+      return `アビスラッシュ ${nameOf(s, a.iid)}（墓地から・コスト${effCost}）`;
+    }
     case "pandoraShift": {
       return `パンドラ・シフト ${nameOf(s, a.iid)}（超次元へ）`;
     }
@@ -578,6 +583,8 @@ function shortTag(a: Ability): string | null {
       return `タダ出し反応`;
     case "oppCannotAttackPlayerEnteredTurn":
       return `召喚酔い強制(自分)`;
+    case "abyssRush":
+      return `アビスラッシュ`;
     case "noUntap":
       return `アンタップしない`;
     case "sinkalize":

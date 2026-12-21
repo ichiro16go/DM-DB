@@ -50,7 +50,7 @@ export type Ability =
       otherOnly?: boolean;
       summonOnly?: boolean;
       oncePerTurn?: boolean;
-      oncePerGame?: "finalDeclaration" | "mugetsu99" | "finalRevolution";
+      oncePerGame?: "finalDeclaration" | "mugetsu99" | "finalRevolution" | "finalRevolutionTurn";
       condition?: Condition;
       conditionRace?: string;
       conditionCiv?: Civ;
@@ -230,7 +230,9 @@ export type Ability =
    */
   | { kind: "oppFreePlaySummon"; name: string }
   /** 流星のガイアッシュ・カイザー: 相手のクリーチャーは、出たターンに自分 (this card's controller) を攻撃できない */
-  | { kind: "oppCannotAttackPlayerEnteredTurn" };
+  | { kind: "oppCannotAttackPlayerEnteredTurn" }
+  /** アビスラッシュ: may be summoned from the graveyard; then it can attack players this turn and goes to the deck bottom at the end of the turn */
+  | { kind: "abyssRush" };
 
 export type AbilityKind = Ability["kind"];
 
@@ -671,6 +673,7 @@ export const ABILITY_TABLE: Rule[] = [
     make: (m) => ({ kind: "costReduce", amount: Number(m[2]), cardType: "creature", minCost: Number(m[1]) }),
   },
   { re: /^相手のクリーチャーは、出たターンに自分を攻撃できない。$/, make: () => ({ kind: "oppCannotAttackPlayerEnteredTurn" }) },
+  { re: /^アビスラッシュ$/, make: () => ({ kind: "abyssRush" }) },
   // ニンジャ・ストライク without a civilization requirement (ウラ・… is read from the raw line in parseCardText: its civilizations are in parentheses)
   { re: /^ニンジャ・ストライク\s*(\d+)$/, make: (m) => ({ kind: "ninjaStrike", mana: Number(m[1]), civs: [] }) },
 ];
@@ -684,6 +687,8 @@ export function normalizeLine(line: string): string {
   }
   return s
     .replace(/\{[^}]*\}/g, "")
+    // 「−2000」: the minus sign (U+2212) is not folded by NFKC
+    .replace(/\u2212/g, "-")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -763,6 +768,8 @@ export const TRIGGER_LABEL: Record<Trigger, string> = {
   oppTurnEnd: "相手のターンの終わり",
   oppAttack: "相手が攻撃する時",
   oppCardPlayed: "相手がカードを実行した時",
+  revChangeEnter: "革命チェンジで出た時",
+  ownLeave: "自分が離れた時",
 };
 
 /** Short Japanese label for logs: "W・ブレイカー/ブロッカー". */
@@ -956,6 +963,8 @@ export function abilityLabel(a: Ability): string {
       return "相手のタダ出しに反応して召喚";
     case "oppCannotAttackPlayerEnteredTurn":
       return "相手は出たターン自分を攻撃不可";
+    case "abyssRush":
+      return "アビスラッシュ";
   }
 }
 
