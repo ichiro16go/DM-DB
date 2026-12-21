@@ -111,6 +111,7 @@ export function PlayPage() {
   const [step, setStep] = useState<ReplayStep | null>(null);
   const [logLines, setLogLines] = useState<string[]>([]);
   const [aiThinking, setAiThinking] = useState(false);
+  const [aiFailed, setAiFailed] = useState(false);
   const [hint, setHint] = useState<AnalyzedMove[] | null>(null);
   const [hinting, setHinting] = useState(false);
   const [cardModalId, setCardModalId] = useState<string | null>(null);
@@ -244,6 +245,7 @@ export function PlayPage() {
     setLogLines([]);
     setHint(null);
     setError(null);
+    setAiFailed(false);
     syncView();
   };
 
@@ -264,17 +266,30 @@ export function PlayPage() {
     const timer = window.setTimeout(() => {
       try {
         const legal = legalActions(g.state);
-        if (legal.length === 0) return;
+        if (legal.length === 0) throw new Error(`選べる行動がありません（${g.state.phase}）`);
         let scores: ActionScore[] | undefined;
-        const action = aiAgentRef.current.choose(observe(g.state, 1), legal, aiRngRef.current, {
-          determinize: (r) => determinizeState(g.state, 1, r),
-          recordScores: (s) => {
-            scores = s;
-          },
-        });
+        let action: Action;
+        try {
+          action = aiAgentRef.current.choose(observe(g.state, 1), legal, aiRngRef.current, {
+            determinize: (r) => determinizeState(g.state, 1, r),
+            recordScores: (s) => {
+              scores = s;
+            },
+          });
+        } catch (e) {
+          // The search works on copies, so the real game is intact: play this move with the simple policy instead
+          console.error("AI search failed; falling back to greedy", { seed: seedRef.current, move: actionsLogRef.current.length }, e);
+          action = greedyAgent().choose(observe(g.state, 1), legal, aiRngRef.current);
+        }
         g.step(action);
         actionsLogRef.current.push(scores ? { player: 1, action, scores } : { player: 1, action });
         syncView({ player: 1, action });
+      } catch (e) {
+        console.error("AI move failed", { seed: seedRef.current, move: actionsLogRef.current.length }, e);
+        setAiFailed(true);
+        setError(
+          `AIの手番でエラーが起きたため対戦を続けられません（seed=${seedRef.current}・${actionsLogRef.current.length}手目）: ${e instanceof Error ? e.message : String(e)}`,
+        );
       } finally {
         setAiThinking(false);
       }
@@ -495,6 +510,8 @@ export function PlayPage() {
                     </button>
                   </div>
                 </div>
+              ) : aiFailed ? (
+                <div className="play-thinking">エラーで停止しました。「新しく対戦する」からやり直してください。</div>
               ) : aiThinking || step.state.decider === 1 ? (
                 <div className="play-thinking">AI（{aiAgentRef.current.name}）が思考中…</div>
               ) : (

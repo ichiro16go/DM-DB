@@ -63,6 +63,9 @@ interface MctsNode {
   children: Map<string, MctsNode>;
 }
 
+/** Hard cap on engine steps while descending the tree, so an engine loop cannot hang the search (and the browser tab). */
+const MAX_TREE_STEPS = 1000;
+
 const actionKey = (a: Action) => JSON.stringify(a);
 
 function makeNode(parent: MctsNode | null, action: Action | null, decider: PlayerId, prior: number): MctsNode {
@@ -212,7 +215,8 @@ function runSearch(
     let node = root;
 
     // 1. Selection & 2. Expansion (PUCT)
-    while (!g.over) {
+    let treeSteps = 0;
+    while (!g.over && treeSteps++ < MAX_TREE_STEPS) {
       const decider = g.state.decider;
       const moves = legalActions(g.state);
       if (moves.length === 0) break;

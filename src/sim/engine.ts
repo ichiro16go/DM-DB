@@ -1257,10 +1257,24 @@ export class Game {
         this.startNext();
         continue;
       }
-      const c = s.continuations.pop();
+      const c = this.nextContinuation();
       if (!c) return;
       if (this.runContinuation(c)) return;
     }
+  }
+
+  /**
+   * The next continuation: the last one pushed, except that a 夢幻無月の門 check goes first. `enter` pushes that check
+   * before its caller pushes where to resume (main phase, S・トリガー step…); in plain stack order the resume would run
+   * first and the 無月の門 step would then have nothing to return to.
+   */
+  private nextContinuation(): Continuation | undefined {
+    const conts = this.state.continuations;
+    for (let i = conts.length - 1; i >= 0; i--) {
+      const c = conts[i]!;
+      if (c.k === "mugetsuCheck" && c.trigger === "madoguPlay") return conts.splice(i, 1)[0];
+    }
+    return conts.pop();
   }
 
   /** Next ability: the turn player's first (config), each player choosing the order of their own. */
