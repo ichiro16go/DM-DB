@@ -5,7 +5,11 @@ import { CardResolver } from "../src/meta/decklist.js";
 import { openDb, SearchEngine } from "../src/search/engine.js";
 import { attackTargets, effectiveCreaturePayment, effectiveHas, legalActions, revChangeCandidates } from "../src/sim/actions.js";
 import { fromCardItem, type Civ, type SimCard } from "../src/sim/cards.js";
+import { greedyAgent } from "../src/sim/agents/greedy.js";
 import { Game } from "../src/sim/engine.js";
+import { PLAN_ANACOLOR_SEITOKAI, resolveDeckPlan } from "../src/sim/plan.js";
+import { Rng } from "../src/sim/rng.js";
+import { observe } from "../src/sim/view.js";
 import { cardCount, type GameState } from "../src/sim/state.js";
 
 const hasDb = existsSync(DEFAULT_DB_PATH);
@@ -559,5 +563,31 @@ describe.skipIf(!hasDb)("アナカラー生徒会 (u-a6370880)", () => {
     expect(p0.battle.some((c) => c.iid === battle[0])).toBe(true); // stays in the battle zone
     expect(p0.mana.map((m) => m.iid)).toContain(top);
     expect(p1.graveyard).toContain(t); // 2000 - 2000 = 0 → destroyed
+  });
+
+  it("回し方の方針: デッキのカード名からアナカラー生徒会の方針を選ぶ", () => {
+    expect(resolveDeckPlan(undefined, ANACOLOR_LIST.map(([, n]) => n))).toBe(PLAN_ANACOLOR_SEITOKAI);
+    expect(resolveDeckPlan("アナカラー生徒会")).toBe(PLAN_ANACOLOR_SEITOKAI);
+  });
+
+  it("回し方の方針: 逆転撃はメインで唱えずに相手のターン用に温存する（方針なしなら唱える）", () => {
+    const { s } = setup([GYAKUTEN], { hand: [GYAKUTEN], mana: 4 });
+    recolor(s, ["闇"]);
+    const t = s.players[1].deck.shift()!;
+    s.players[1].battle.push({ iid: t, tapped: false, enteredTurn: 0 });
+    const legal = legalActions(s);
+    expect(legal.some((a) => a.type === "cast")).toBe(true);
+    expect(greedyAgent().choose(observe(s, 0), legal, new Rng(1)).type).toBe("cast");
+    expect(greedyAgent({ plan: PLAN_ANACOLOR_SEITOKAI }).choose(observe(s, 0), legal, new Rng(1)).type).not.toBe("cast");
+  });
+
+  it("回し方の方針: 手札にドギラゴン逆があれば、ジャヴェールで勝てない相手にもマッハファイターで仕掛ける", () => {
+    const { s, battle } = setup([JAV, DOGI], { battle: [JAV], hand: [DOGI] });
+    const t = s.players[1].deck.shift()!;
+    s.instances[t]!.card = { ...s.instances[t]!.card, power: 12000 };
+    s.players[1].battle.push({ iid: t, tapped: true, enteredTurn: 0 });
+    s.phase = "attack";
+    const a = greedyAgent({ plan: PLAN_ANACOLOR_SEITOKAI }).choose(observe(s, 0), legalActions(s), new Rng(1));
+    expect(a).toEqual({ type: "attack", attacker: battle[0], target: t });
   });
 });
