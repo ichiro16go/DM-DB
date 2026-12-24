@@ -23,6 +23,7 @@ import {
   counterKind,
   costLocked,
   creatureLimitReached,
+  dreamDuplicate,
   currentPower,
   dddCandidates,
   dddPayment,
@@ -739,7 +740,7 @@ export class Game {
     if (!w) return false;
     const owner = s.instances[iid]!.owner;
     const card = cardOf(s, iid);
-    if (to === "battle" && (card.type === "creature" ? creatureLimitReached(s, owner) : card.type !== "tamaseed")) return false;
+    if (to === "battle" && (card.type === "creature" ? creatureLimitReached(s, owner) || dreamDuplicate(s, owner, card) : card.type !== "tamaseed")) return false;
     if (to === "shield" && this.shieldAddBlocked(owner)) return false;
     // G城: when leaving the shield zone while face-up, goes to graveyard instead
     let actualTo: MoveTo = to;
@@ -2545,6 +2546,7 @@ export class Game {
           if (card.type !== "creature") bad("not a creature");
           if (costLocked(s, p, card.cost)) bad("that cost is locked");
           if (creatureLimitReached(s, p)) bad("creature limit reached");
+          if (dreamDuplicate(s, p, card)) bad("same-name ドリーム・クリーチャー already in the battle zone");
           if (mustEvolve(card) && a.on === undefined) bad("evolution creature requires a base");
           if (a.on !== undefined && !evoTargets(s, p, card).includes(a.on)) bad("invalid evolution target");
           if (a.bad && !has(card, "bad")) bad("card lacks B・A・D");
@@ -3301,7 +3303,7 @@ export class Game {
             continue;
           }
           const sf = spellFaceOf(card);
-          const canCreature = card.type === "creature" && !creatureLimitReached(s, ctl) && (!mustEvolve(card) || evoTargets(s, ctl, card).length > 0);
+          const canCreature = card.type === "creature" && !creatureLimitReached(s, ctl) && !dreamDuplicate(s, ctl, card) && (!mustEvolve(card) || evoTargets(s, ctl, card).length > 0);
           if (canCreature) {
             const bases = evoTargets(s, ctl, card);
             if (bases.length > 0 && !this.enterReplacement(ctl, iid, { summoned: true, fromZone: "deck" })) {

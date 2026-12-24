@@ -514,11 +514,14 @@ describe.skipIf(!hasDb)("アナカラー生徒会 (u-a6370880)", () => {
     resolveAll(g, s);
     expect(s.playerLocks.filter((l) => l.kind === "creaturesStay").length).toBe(1);
     p0.mana.forEach((m) => (m.tapped = false));
+    // ドリーム・クリーチャーは同名1体まで: 1体目が場を離れてから2体目を出す
+    p0.battle = p0.battle.filter((c) => c.iid !== d1);
+    p0.graveyard.push(d1);
     g.step({ type: "summon", iid: d2 });
     resolveAll(g, s);
     expect(s.playerLocks.filter((l) => l.kind === "creaturesStay").length).toBe(1);
-    expect((g as unknown as { staysByLock(ctl: number, iid: number): boolean }).staysByLock(1, d1)).toBe(true);
-    expect((g as unknown as { staysByLock(ctl: number, iid: number): boolean }).staysByLock(0, d1)).toBe(false);
+    expect((g as unknown as { staysByLock(ctl: number, iid: number): boolean }).staysByLock(1, d2)).toBe(true);
+    expect((g as unknown as { staysByLock(ctl: number, iid: number): boolean }).staysByLock(0, d2)).toBe(false);
   });
 
   it("オーパーツ銃: 水か闇のパワー8000以上に革命チェンジ。ファイナル革命で数字を選択でき、選んだコストを全破壊しそのコストを使えなくする", () => {
