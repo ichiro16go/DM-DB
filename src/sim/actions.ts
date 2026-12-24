@@ -560,6 +560,65 @@ export function validPayment(s: GameState, slots: ManaSlot[], card: FacePayment,
   return planPayment(s, chosen as ManaSlot[], card) !== null;
 }
 
+/** What `a` makes the active player pay by tapping mana, or null when the action has no mana payment. */
+export function actionPayment(s: GameState, a: Action): FacePayment | null {
+  const p = s.active;
+  switch (a.type) {
+    case "summon":
+      return effectiveCreaturePayment(s, p, cardOf(s, a.iid), { bad: a.bad, sacrifices: a.sacrifices, shields: a.shields });
+    case "summonFromMana":
+    case "summonFromHyperspatial":
+    case "abyssRush":
+      return effectiveCreaturePayment(s, p, cardOf(s, a.iid));
+    case "cast": {
+      const sf = spellFaceOf(cardOf(s, a.iid));
+      return sf ? effectiveSpellPayment(s, p, sf, { bads: a.bads }) : null;
+    }
+    case "playCastle":
+    case "playElement":
+      return effectiveCastlePayment(s, p, cardOf(s, a.iid));
+    case "pandoraShift":
+      return pandoraShiftPayment(cardOf(s, a.iid));
+    case "useDdd":
+      return dddPayment(cardOf(s, a.iid));
+    default:
+      return null;
+  }
+}
+
+export interface ManaChoice {
+  payment: FacePayment;
+  /** untapped mana the player may tap */
+  candidates: number[];
+  /** the payment the engine would make by itself */
+  suggested: number[];
+}
+
+/**
+ * The mana choice `a` offers, or null when there is nothing to choose: no mana to tap, or every valid payment
+ * taps the same cards (copies of one card are interchangeable).
+ *
+ * Checking single swaps from one valid payment is enough: valid payments are the bases of a matroid, so any
+ * other valid payment can be reached through valid single swaps.
+ */
+export function manaChoice(s: GameState, a: Action): ManaChoice | null {
+  const payment = actionPayment(s, a);
+  if (!payment || payment.cost <= 0) return null;
+  const slots = s.players[s.active].mana;
+  const suggested = planPayment(s, slots, payment);
+  if (!suggested) return null;
+  const candidates = slots.filter((m) => !m.tapped).map((m) => m.iid);
+  const unused = candidates.filter((iid) => !suggested.includes(iid));
+  const hasOther = suggested.some((out) =>
+    unused.some(
+      (into) =>
+        cardOf(s, into).id !== cardOf(s, out).id &&
+        validPayment(s, slots, payment, [...suggested.filter((x) => x !== out), into]),
+    ),
+  );
+  return hasOther ? { payment, candidates, suggested } : null;
+}
+
 /** Current battle power: printed power, its abilities, and temporary modifiers (「このターン、+N」). */
 export function currentPower(s: GameState, iid: number, attacking: boolean): number {
   const card = activeCard(s, iid);

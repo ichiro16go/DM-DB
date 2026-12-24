@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { CardModal } from "../components/Card";
+import { ManaPicker } from "../components/ManaPicker";
 import { SimBoard } from "../components/SimBoard";
-import { isEvolutionCreature, legalActions, type Action } from "../../../src/sim/actions";
+import { isEvolutionCreature, legalActions, manaChoice, type Action, type ManaChoice } from "../../../src/sim/actions";
 import type { ActionScore, Agent } from "../../../src/sim/agents/agent";
 import { greedyAgent } from "../../../src/sim/agents/greedy";
 import { analyzePosition, ismctsAgent, type AnalyzedMove } from "../../../src/sim/agents/ismcts";
@@ -121,6 +122,8 @@ export function PlayPage() {
   const [aiFailed, setAiFailed] = useState(false);
   const [hint, setHint] = useState<AnalyzedMove[] | null>(null);
   const [hinting, setHinting] = useState(false);
+  /** a play waiting for the player to choose which mana to tap */
+  const [manaPick, setManaPick] = useState<{ action: Action; label: string; choice: ManaChoice } | null>(null);
   const [cardModalId, setCardModalId] = useState<string | null>(null);
 
   const loadDecks = useCallback((selectNewId?: string) => {
@@ -251,6 +254,7 @@ export function PlayPage() {
     decksPairRef.current = [myD, aiD];
     setLogLines([]);
     setHint(null);
+    setManaPick(null);
     setError(null);
     setAiFailed(false);
     syncView();
@@ -260,9 +264,19 @@ export function PlayPage() {
     const g = gameRef.current;
     if (!g || g.over || g.state.decider !== 0) return;
     setHint(null);
+    setManaPick(null);
     g.step(action);
     actionsLogRef.current.push({ player: 0, action });
     syncView({ player: 0, action });
+  };
+
+  /** Ask which mana to tap first, unless there is nothing to choose. */
+  const chooseHumanAction = (action: Action, label: string) => {
+    const g = gameRef.current;
+    if (!g || g.over || g.state.decider !== 0) return;
+    const choice = manaChoice(g.state, action);
+    if (choice) setManaPick({ action, label, choice });
+    else applyHumanAction(action);
   };
 
   // Run AI move whenever decider === 1
@@ -558,18 +572,28 @@ export function PlayPage() {
                       ))}
                     </div>
                   )}
-                  <div className="play-action-buttons">
-                    {humanLegal.map((item, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        className={`play-move-btn ${PASS_TYPES.has(item.action.type) ? "is-pass" : ""}`}
-                        onClick={() => applyHumanAction(item.action)}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
+                  {manaPick ? (
+                    <ManaPicker
+                      state={step.state}
+                      label={manaPick.label}
+                      choice={manaPick.choice}
+                      onConfirm={(mana) => applyHumanAction({ ...manaPick.action, mana } as Action)}
+                      onCancel={() => setManaPick(null)}
+                    />
+                  ) : (
+                    <div className="play-action-buttons">
+                      {humanLegal.map((item, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          className={`play-move-btn ${PASS_TYPES.has(item.action.type) ? "is-pass" : ""}`}
+                          onClick={() => chooseHumanAction(item.action, item.label)}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {hint && (
                     <div className="play-hint-box">
                       <div className="small muted">AI（ISMCTS 300回）のおすすめ：</div>

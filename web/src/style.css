@@ -2506,6 +2506,30 @@ table.ranking tr.clickable:hover td {
   background: #e5e7eb;
   color: #1f2937;
 }
+.play-mana-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.play-mana-cards,
+.play-mana-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.play-mana-cards .sim-mana-chip {
+  width: 120px;
+  cursor: pointer;
+}
+.play-mana-cards .sim-mana-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.play-mana-cards .sim-mana-chip.is-picked {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
 .play-thinking {
   font-size: 13px;
   color: var(--accent);
