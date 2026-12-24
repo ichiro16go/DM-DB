@@ -12,7 +12,7 @@ import { legalActions, sameAction, type Action } from "../actions.js";
 import { Game } from "../engine.js";
 import { Rng } from "../rng.js";
 import { observe, type PlayerView } from "../view.js";
-import type { ActionScore, Agent, ChooseContext } from "./agent.js";
+import { chooseBreak, type ActionScore, type Agent, type ChooseContext } from "./agent.js";
 import { greedyAgent } from "./greedy.js";
 
 export interface McOptions {
@@ -38,8 +38,8 @@ export function mcAgent(opts: McOptions = {}): Agent {
     name,
     choose(view: PlayerView, legal: Action[], rng: Rng, ctx?: ChooseContext): Action {
       if (legal.length <= 1) return legal[0]!;
-      // All face-down shields are indistinguishable to the attacker; don't waste rollouts on shield index.
-      if (view.phase === "breakShield") return legal[0]!;
+      // Face-down shields are indistinguishable; don't waste rollouts on shield index (face-up G城 first).
+      if (view.phase === "breakShield") return chooseBreak(legal, view.opponent.faceUpShieldIndexes ?? []);
       if (!ctx?.determinize) return rollout.choose(view, legal, rng);
 
       const me = view.me;

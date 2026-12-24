@@ -22,10 +22,10 @@ import {
   type DeckPlan,
 } from "../plan.js";
 import { Rng } from "../rng.js";
-import type { GameState, PlayerId } from "../state.js";
+import { other, type GameState, type PlayerId } from "../state.js";
 import { formatAction } from "../timeline.js";
 import { observe, type PlayerView } from "../view.js";
-import type { ActionScore, Agent, ChooseContext } from "./agent.js";
+import { chooseBreak, type ActionScore, type Agent, type ChooseContext } from "./agent.js";
 import { greedyAgent } from "./greedy.js";
 
 export interface IsmctsOptions {
@@ -221,8 +221,14 @@ function runSearch(
       const moves = legalActions(g.state);
       if (moves.length === 0) break;
 
-      if (moves.length === 1 || g.state.phase === "breakShield") {
+      if (moves.length === 1) {
         g.step(moves[0]!);
+        continue;
+      }
+      if (g.state.phase === "breakShield") {
+        const opp = g.state.players[other(g.state.active)];
+        const faceUp = opp.shields.flatMap((iid, i) => (opp.faceUpShields.includes(iid) ? [i] : []));
+        g.step(chooseBreak(moves, faceUp));
         continue;
       }
 
@@ -398,7 +404,7 @@ export function ismctsAgent(opts: IsmctsOptions = {}): Agent {
     name,
     choose(view: PlayerView, legal: Action[], rng: Rng, ctx?: ChooseContext): Action {
       if (legal.length <= 1) return legal[0]!;
-      if (view.phase === "breakShield") return legal[0]!;
+      if (view.phase === "breakShield") return chooseBreak(legal, view.opponent.faceUpShieldIndexes ?? []);
       // Indistinguishable face-down shield pick (all candidates hidden shields, no donePicking choice): skip search.
       if (
         view.phase === "effect" &&

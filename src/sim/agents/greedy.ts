@@ -18,7 +18,7 @@ import {
   type DeckPlan,
 } from "../plan.js";
 import type { PlayerView, SeenCard, SeenCreature } from "../view.js";
-import type { Agent } from "./agent.js";
+import { chooseBreak, type Agent } from "./agent.js";
 
 export interface GreedyParams {
   /** keep charging every turn until this many mana cards */
@@ -622,6 +622,7 @@ export function greedyAgent(params: Partial<GreedyParams> = {}): Agent {
         }
 
         case "breakShield":
+          return chooseBreak(legal, view.opponent.faceUpShieldIndexes ?? []);
         default:
           return legal[0]!;
       }
