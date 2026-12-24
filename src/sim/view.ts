@@ -26,6 +26,8 @@ export interface SidePublic {
   handCount: number;
   deckCount: number;
   shieldCount: number;
+  /** positions (シールドゾーンの index) of face-up shields such as G城 — public information */
+  faceUpShieldIndexes?: number[];
   /** under 「ゲームに負けない」 (e.g. カツキング's 敗北回避) right now */
   cannotLose?: boolean;
   /** 逆転撃: costs this player must pay at the start of their next turn (public) */
@@ -125,6 +127,9 @@ export function observe(s: GameState, me: PlayerId): PlayerView {
       handCount: pl.hand.length,
       deckCount: pl.deck.length,
       shieldCount: pl.shields.length,
+      ...(pl.faceUpShields.length
+        ? { faceUpShieldIndexes: pl.shields.flatMap((iid, i) => (pl.faceUpShields.includes(iid) ? [i] : [])) }
+        : {}),
       ...(s.playerLocks.some((l) => l.player === p && l.kind === "cannotLose") ? { cannotLose: true } : {}),
       ...(s.delayedPayments.some((d) => d.player === p)
         ? { delayedPayments: s.delayedPayments.filter((d) => d.player === p).map((d) => ({ cost: d.cost, civs: d.civs.slice() })) }

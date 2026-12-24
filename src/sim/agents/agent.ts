@@ -27,3 +27,15 @@ export interface Agent {
   readonly name: string;
   choose(view: PlayerView, legal: Action[], rng: Rng, ctx?: ChooseContext): Action;
 }
+
+/**
+ * Break-shield choice shared by all agents. Face-down shields are indistinguishable, but a face-up
+ * G城 goes to the graveyard (no card for the opponent) and loses its effect, so break it first.
+ */
+export function chooseBreak(legal: Action[], faceUpIndexes: readonly number[]): Action {
+  if (faceUpIndexes.length > 0) {
+    const castle = legal.find((a) => a.type === "breakShield" && faceUpIndexes.includes(a.index));
+    if (castle) return castle;
+  }
+  return legal[0]!;
+}
