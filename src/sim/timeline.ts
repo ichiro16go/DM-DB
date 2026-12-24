@@ -669,6 +669,11 @@ function shortTag(a: Ability): string | null {
 
 function actionMatches(legal: Action, chosen: Action): boolean {
   if (sameAction(legal, chosen)) return true;
+  // a person may have chosen which mana to tap; the legal list never says
+  if ("mana" in chosen) {
+    const { mana: _mana, ...rest } = chosen;
+    return actionMatches(legal, rest as Action);
+  }
   if (legal.type === chosen.type && (legal.type === "summon" || legal.type === "useDdd" || legal.type === "summonFromMana")) {
     return "iid" in chosen && legal.iid === chosen.iid && legal.on === (chosen as typeof legal).on;
   }
