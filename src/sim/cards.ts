@@ -43,6 +43,8 @@ export interface SimCard {
   hyperFace?: SimHyperFace;
   /** Races on the primary face (optional, for race-based mechanics like ジャイアント / ササゲール). */
   races?: string[];
+  /** ドリーム・クリーチャー: only one of the same name may be in its owner's battle zone */
+  dream?: true;
   /** "llm": abilities from Claude's conversion (Phase 3b), not the grammar */
   effects?: "llm";
 }
@@ -93,6 +95,11 @@ export interface ConvertedEffects {
  * a single-face card the grammar cannot read is played with Claude's conversion when there is a usable one.
  */
 export function fromCardItem(c: CardItemLike, opts: { ignoreAbilities?: boolean; converted?: ConvertedEffects } = {}): SimCard {
+  const card = fromCardItemFaces(c, opts);
+  return c.faces.some((f) => /ドリーム・クリーチャー/.test(f.type)) ? { ...card, dream: true } : card;
+}
+
+function fromCardItemFaces(c: CardItemLike, opts: { ignoreAbilities?: boolean; converted?: ConvertedEffects }): SimCard {
   // 2-face cards: twinpact (creature + spell) or 超化獣 hyper-mode (normal creature + hyper creature)
   if (c.faces.length === 2) {
     const [f0, f1] = c.faces;

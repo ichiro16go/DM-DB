@@ -267,7 +267,7 @@ export function mugetsuCandidates(s: GameState, p: PlayerId, trigger: "madoguPla
   for (const iid of [...pl.hand, ...pl.graveyard]) {
     if (used.includes(iid)) continue;
     const c = cardOf(s, iid);
-    if (c.type !== "creature" || seen.has(c.id)) continue;
+    if (c.type !== "creature" || seen.has(c.id) || dreamDuplicate(s, p, c)) continue;
     const mg = c.abilities.find((a) => a.kind === "mugetsu" && a.trigger === trigger);
     if (!mg || mg.kind !== "mugetsu") continue;
     const graveCount = graveMadogu.filter((g) => g !== iid).length;
@@ -300,6 +300,11 @@ export function lacksCards(card: SimCard, c: Creature): boolean {
 export const deckToGraveyardActive = (s: GameState) =>
   ([0, 1] as PlayerId[]).some((p) => s.players[p].battle.some((c) => isElementActive(c) && has(activeCard(s, c.iid), "deckToGraveyard")));
 
+/** ドリーム・クリーチャー: `p` already has a creature of the same name in the battle zone, so `card` cannot enter. */
+export function dreamDuplicate(s: GameState, p: PlayerId, card: SimCard): boolean {
+  return !!card.dream && s.players[p].battle.some((c) => isCreatureOnBoard(s, c) && activeCard(s, c.iid).name === card.name);
+}
+
 /** True when opponent's per-turn creature entry limit (一音の妖精 / クリン・ラビィ等) prevents `p` from putting more creatures into battle. */
 export function creatureLimitReached(s: GameState, p: PlayerId): boolean {
   const opp = other(p);
@@ -328,7 +333,7 @@ export function revChangeCandidates(s: GameState, p: PlayerId, attackerIid: numb
   for (const iid of s.players[p].hand) {
     if (!declaredHand.includes(iid)) continue;
     const c = cardOf(s, iid);
-    if (seen.has(c.id)) continue;
+    if (seen.has(c.id) || dreamDuplicate(s, p, c)) continue;
     const rc = c.abilities.find((a) => a.kind === "revChange");
     if (!rc || rc.kind !== "revChange") continue;
     if (rc.minCost !== undefined && atk.cost < rc.minCost) continue;
@@ -357,7 +362,7 @@ export function invasionCandidates(s: GameState, p: PlayerId, attackerIid: numbe
       if (used.includes(iid)) continue;
       if (zone === "hand" && !declaredHand.includes(iid)) continue;
       const c = cardOf(s, iid);
-      if (c.type !== "creature" || seen.has(c.id)) continue;
+      if (c.type !== "creature" || seen.has(c.id) || dreamDuplicate(s, p, c)) continue;
       const inv = c.abilities.find((a) => a.kind === "invasion");
       if (!inv || inv.kind !== "invasion" || !inv.zones.includes(zone)) continue;
       if (!atk.civs.some((civ) => inv.civs.includes(civ))) continue;
@@ -390,7 +395,7 @@ export function dddCandidates(s: GameState, p: PlayerId): number[] {
   for (const iid of me.hand) {
     if (!declaredHand.includes(iid)) continue;
     const c = cardOf(s, iid);
-    if (c.type !== "creature" || seen.has(c.id)) continue;
+    if (c.type !== "creature" || seen.has(c.id) || dreamDuplicate(s, p, c)) continue;
     const pay = dddPayment(c);
     if (!pay || planPayment(s, me.mana, pay) === null) continue;
     if (mustEvolve(c) && evoTargets(s, p, c).length === 0) continue;
@@ -524,7 +529,7 @@ export function counterKind(s: GameState, p: PlayerId, iid: number): CounterKind
   const sf = spellFaceOf(card);
   if (!pa.gyakutenUsed && pa.target === "player" && sf && sf.abilities.some((a) => a.kind === "gyakutenCast") && !spellsLocked(s, p, sf)) return "gyakuten";
   const ns = card.type === "creature" ? card.abilities.find((a) => a.kind === "ninjaStrike") : undefined;
-  if (!pa.ninjaUsed && ns && ns.kind === "ninjaStrike" && !creatureLimitReached(s, p) && !costLocked(s, p, card.cost)) {
+  if (!pa.ninjaUsed && ns && ns.kind === "ninjaStrike" && !creatureLimitReached(s, p) && !dreamDuplicate(s, p, card) && !costLocked(s, p, card.cost)) {
     const mana = s.players[p].mana;
     if (mana.length >= ns.mana && ns.civs.every((civ) => mana.some((m) => cardOf(s, m.iid).civs.includes(civ)))) return "ninja";
   }
@@ -770,7 +775,7 @@ export function legalActions(s: GameState): Action[] {
         .sort((a, b) => b.val - a.val);
       for (const iid of sameCardOnce(me.hand)) {
         const c = cardOf(s, iid);
-        if (!limitCreatures && c.type === "creature" && !costLocked(s, s.active, c.cost)) {
+        if (!limitCreatures && c.type === "creature" && !costLocked(s, s.active, c.cost) && !dreamDuplicate(s, s.active, c)) {
           const basePay = effectiveCreaturePayment(s, s.active, c);
           const evos = evoTargets(s, s.active, c);
           const pushSummon = (opts?: { bad?: boolean; sacrifices?: number[]; shields?: number }) => {
